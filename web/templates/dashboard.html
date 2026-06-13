@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block nav_dashboard %}active{% endblock %}
+
+{% block content %}
+<div class="dashboard-grid">
+    <div class="panel video-panel">
+        <div class="panel-header">
+            <span class="panel-icon">☢</span>
+            <span class="panel-title">实时视频监控 · 走廊区域</span>
+            <span class="panel-badge" id="fps-badge">-- FPS</span>
+        </div>
+        <div class="video-container">
+            <img id="video-stream" src="/video_feed" alt="实时监控画面">
+            <div class="video-hud">
+                <span class="hud-item">模式: 视觉+雷达融合</span>
+                <span class="hud-item">核素: 配置化估算 · 可接入实测剂量率</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="side-panels">
+        <div class="panel personnel-panel">
+            <div class="panel-header">
+                <span class="panel-icon">◈</span>
+                <span class="panel-title">人员实时状态</span>
+                <span class="panel-badge" id="target-count">0 人</span>
+            </div>
+            <div class="personnel-list" id="personnel-list">
+                <div class="empty-state">等待目标进入监控区域...</div>
+            </div>
+        </div>
+
+        <div class="panel radiation-panel">
+            <div class="panel-header">
+                <span class="panel-icon">☢</span>
+                <span class="panel-title">辐射防护参数</span>
+            </div>
+            <div class="radiation-data">
+                <div class="rad-item">
+                    <span class="rad-label">默认核素</span>
+                    <span class="rad-value">I-131 / 可扩展</span>
+                </div>
+                <div class="rad-item">
+                    <span class="rad-label">支持核素</span>
+                    <span class="rad-value">I-131, F-18, Tc-99m, Lu-177</span>
+                </div>
+                <div class="rad-item">
+                    <span class="rad-label">估算模型</span>
+                    <span class="rad-value">点源近似 + 距离平方反比</span>
+                </div>
+                <div class="rad-item">
+                    <span class="rad-label">输出指标</span>
+                    <span class="rad-value">距离 / 剂量率 / 累计接触剂量</span>
+                </div>
+                <div class="rad-item">
+                    <span class="rad-label">临床边界</span>
+                    <span class="rad-value">需以实测剂量率校准</span>
+                </div>
+                <div class="rad-item warning">
+                    <span class="rad-label">安全隔离距离</span>
+                    <span class="rad-value">≥ 3.0 m</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel metrics-panel">
+            <div class="panel-header">
+                <span class="panel-icon">◆</span>
+                <span class="panel-title">系统运行指标</span>
+            </div>
+            <div class="metrics-grid">
+                <div class="metric-item">
+                    <span class="metric-label">帧率</span>
+                    <span class="metric-value" id="metric-fps">--</span>
+                    <span class="metric-unit">FPS</span>
+                </div>
+                <div class="metric-item">
+                    <span class="metric-label">跟踪目标</span>
+                    <span class="metric-value" id="metric-targets">0</span>
+                    <span class="metric-unit">人</span>
+                </div>
+                <div class="metric-item">
+                    <span class="metric-label">累计告警</span>
+                    <span class="metric-value alert-value" id="metric-alerts">0</span>
+                    <span class="metric-unit">次</span>
+                </div>
+                <div class="metric-item">
+                    <span class="metric-label">测距模式</span>
+                    <span class="metric-value" id="metric-lidar">LiDAR</span>
+                    <span class="metric-unit">融合</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="panel alert-panel">
+        <div class="panel-header">
+            <span class="panel-icon">⚠</span>
+            <span class="panel-title">安全告警日志</span>
+        </div>
+        <div class="alert-list" id="alert-list">
+            <div class="alert-item info">
+                <span class="alert-time">--:--:--</span>
+                <span class="alert-msg">系统初始化完成，监控就绪</span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/app.js"></script>
+{% endblock %}

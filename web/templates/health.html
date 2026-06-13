@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block nav_health %}active{% endblock %}
+
+{% block content %}
+<div class="health-page">
+    <div class="panel health-overview">
+        <div class="panel-header">
+            <span class="panel-icon">OK</span>
+            <span class="panel-title">系统运行自检</span>
+            <span class="panel-badge" id="health-badge">CHECKING</span>
+        </div>
+        <div class="health-grid" id="health-grid"></div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <span class="panel-icon">GPU</span>
+            <span class="panel-title">视觉计算与人脸引擎</span>
+        </div>
+        <div class="table-wrap">
+            <table class="trace-table">
+                <tbody id="engine-body"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <span class="panel-icon">DB</span>
+            <span class="panel-title">数据与融合接口</span>
+        </div>
+        <div class="table-wrap">
+            <table class="trace-table">
+                <tbody id="data-body"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="panel health-overview">
+        <div class="panel-header">
+            <span class="panel-icon">FIX</span>
+            <span class="panel-title">建议修复</span>
+        </div>
+        <div class="health-suggestions" id="health-suggestions"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function yesNo(value) {
+    return value ? '<span class="health-ok">正常</span>' : '<span class="health-warn">需配置</span>';
+}
+
+function row(label, value) {
+    return `<tr><th>${label}</th><td>${value}</td></tr>`;
+}
+
+async function loadHealth() {
+    const resp = await fetch('/api/status?ts=' + Date.now());
+    const s = await resp.json();
+    const vc = s.video_capture || {};
+    const sg = s.vision_safeguards || {};
+    const checks = [
+        { label: 'Web 服务', ok: s.status === 'online', value: s.status },
+        { label: '人脸引擎', ok: (s.face_providers || []).length > 0, value: (s.face_providers || []).join(', ') || '未加载' },
+        { label: '人员数据库', ok: s.database_ready, value: `${s.personnel_count || 0} 人` },
+        { label: '视觉检测', ok: !!s.vision_device, value: s.vision_device || 'unknown' },
+        { label: 'CUDA 加速', ok: s.face_gpu || s.torch_cuda, value: (s.face_gpu || s.torch_cuda) ? '已启用/可用' : '当前 CPU 模式' },
+        { label: '摄像头采集', ok: vc.opened && Number(vc.width || 0) >= 1280, value: vc.opened ? `${vc.source_uri} · ${vc.width}x${vc.height}` : '未打开' },
+        { label: '实时帧刷新', ok: vc.latest_frame_age_s != null && Number(vc.latest_frame_age_s) < 1.0, value: vc.latest_frame_age_s == null ? '--' : `${vc.latest_frame_age_s}s` },
+        { label: '照片防误识别', ok: sg.head_geometry_guard && sg.face_guided_detection === false, value: sg.head_geometry_guard ? '人体优先 + 头部几何校验' : '未启用' },
+        { label: '核素库', ok: Number(s.radiation_catalog_count || 0) >= 5, value: `${s.radiation_catalog_count || 0} 项` }
+    ];
+    const allCriticalOk = checks.slice(0, 8).every(c => c.ok);
+    document.getElementById('health-badge').textContent = allCriticalOk ? 'READY' : 'ATTENTION';
+    document.getElementById('health-badge').className = allCriticalOk ? 'panel-badge badge-ok' : 'panel-badge badge-warn';
+    document.getElementById('health-grid').innerHTML = checks.map(c => `
+        <div class="health-card ${c.ok ? 'ok' : 'warn'}">
+            <span class="health-label">${c.label}</span>
+            <span class="health-value">${c.value}</span>
+        </div>
+    `).join('');
+    document.getElementById('engine-body').innerHTML = [
+        row('Python', s.python || 'unknown'),
+        row('Torch', s.torch_version || 'unknown'),
+        row('Torch CUDA', yesNo(s.torch_cuda)),
+        row('ONNXRuntime Providers', (s.onnx_available_providers || []).join(', ') || 'unknown'),
+        row('InsightFace Providers', (s.face_providers || []).join(', ') || 'unknown'),
+        row('YOLO 设备', s.vision_device || 'unknown'),
+        row('摄像头采集', vc.opened ? `${vc.source_uri} · ${vc.width}x${vc.height} · ${Number(vc.fps || 0).toFixed(1)}fps · ${vc.backend || 'unknown'} · ${vc.fourcc || '--'}` : '未打开'),
+        row('实时 FPS', Number(s.fps || 0).toFixed(1)),
+        row('多帧身份确认', `${sg.multi_frame_confirmation || 0} 帧`),
+        row('陈旧帧保护', sg.stale_frame_guard_s ? `${sg.stale_frame_guard_s}s` : '--')
+    ].join('');
+    document.getElementById('data-body').innerHTML = [
+        row('数据库', yesNo(s.database_ready)),
+        row('数据库路径', s.database_path || 'unknown'),
+        row('数据目录', yesNo(s.data_dir_exists)),
+        row('人员模板数', s.personnel_count || 0),
+        row('LiDAR 模式', s.lidar_mode || 'unknown'),
+        row('LiDAR 外参', s.lidar_calibration_ready ? '已配置' : '预留接口，当前 mock 距离'),
+        row('核素知识库', `${s.radiation_catalog_count || 0} 个核素`),
+        row('ReID 策略', sg.confirmed_only_reid ? '仅 confirmed 身份进入长期记忆' : '待检查')
+    ].join('');
+    document.getElementById('health-suggestions').innerHTML = (s.suggestions || []).length
+        ? s.suggestions.map(item => `<div class="suggestion-item">${item}</div>`).join('')
+        : '<div class="suggestion-item ok">核心服务已就绪</div>';
+}
+
+loadHealth();
+setInterval(loadHealth, 5000);
+</script>
+{% endblock %}

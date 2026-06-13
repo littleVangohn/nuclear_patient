@@ -1,0 +1,27 @@
+﻿RadiationMonitorVision 队友交接包
+打包时间：20260612_203143
+
+包含：
+- 源码：core / database / fusion / tools / utils / web
+- 配置：config.yaml
+- 启动入口：main.py
+- 依赖清单：requirements.txt
+- YOLO 模型：yolov8n.pt
+- 项目文档：docs
+
+已排除：
+- data/face_database.db（人员数据库/人脸特征/接触记录）
+- data/evidence（报警截图）
+- data/registered_faces（人脸照片）
+- data/logs（运行日志/调试截图）
+- .git、__pycache__、临时缓存
+
+运行方式：
+1. 解压后进入目录。
+2. 建议 Python 3.9 环境。
+3. 安装依赖：pip install -r requirements.txt
+4. 启动：python main.py
+5. 浏览器打开：http://127.0.0.1:5000/
+
+说明：
+这个包是安全交接版，不含原电脑上的人脸库和隐私图片。队友首次运行后可以重新录入测试人员。

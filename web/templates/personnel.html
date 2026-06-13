@@ -1,0 +1,711 @@
+{% extends "base.html" %}
+{% block nav_personnel %}active{% endblock %}
+
+{% block content %}
+<div class="personnel-page">
+    <div class="panel register-panel">
+        <div class="panel-header">
+            <span class="panel-icon">+</span>
+            <span class="panel-title">高可信人脸模板录入</span>
+            <span class="panel-badge" id="sample-count">0 样本</span>
+        </div>
+        <form id="register-form" class="register-form" enctype="multipart/form-data">
+            <div class="form-fields">
+                <div class="form-group">
+                    <label>姓名</label>
+                    <input type="text" id="person-name" name="name" placeholder="请输入真实姓名" required>
+                </div>
+                <div class="form-group">
+                    <label>人员类别</label>
+                    <select id="person-role" name="role">
+                        <option value="医护人员">医护人员</option>
+                        <option value="隔离患者">隔离患者</option>
+                        <option value="出院限制期患者">出院限制期患者</option>
+                        <option value="行政人员">行政人员</option>
+                        <option value="访客">访客</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="radiation-profile-form" id="radiation-profile-form" hidden>
+                <div class="profile-title">患者级放射性档案</div>
+                <div class="profile-grid">
+                    <div class="form-group">
+                        <label>核素类型</label>
+                        <select id="profile-radionuclide" name="radionuclide">
+                            <option value="I-131">I-131</option>
+                            <option value="F-18">F-18</option>
+                            <option value="Tc-99m">Tc-99m</option>
+                            <option value="Lu-177">Lu-177</option>
+                            <option value="Ga-68">Ga-68</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>初始给药活度 MBq</label>
+                        <input type="number" id="profile-activity" name="administered_activity_mbq" value="5550" min="0" step="1">
+                    </div>
+                    <div class="form-group">
+                        <label>给药/录入时间</label>
+                        <input type="datetime-local" id="profile-admin-time" name="administration_time">
+                    </div>
+                    <div class="form-group">
+                        <label>出院时间</label>
+                        <input type="datetime-local" id="profile-release-time" name="release_time">
+                    </div>
+                    <div class="form-group">
+                        <label>出院 1m 实测剂量率 uSv/h</label>
+                        <input type="number" id="profile-release-rate" name="release_dose_rate_1m_uSv_h" min="0" step="0.1" placeholder="有实测值时优先填写">
+                    </div>
+                    <div class="form-group">
+                        <label>有效半衰期 h</label>
+                        <input type="number" id="profile-effective-half-life" name="effective_half_life_h" min="0" step="0.1" placeholder="空则用物理半衰期">
+                    </div>
+                    <div class="form-group">
+                        <label>档案状态</label>
+                        <select name="profile_status">
+                            <option value="active">院内/隔离中</option>
+                            <option value="discharged_restricted">已出院限制期</option>
+                            <option value="cleared">已解除限制</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>可信度</label>
+                        <select name="confidence_level">
+                            <option value="medium">按给药时间估算</option>
+                            <option value="high">含出院实测值</option>
+                            <option value="low">仅默认保守估算</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="profile-note">优先使用出院 1m 实测剂量率；没有实测值时，按给药时间、核素半衰期和初始活度做动态衰减估算。</div>
+            </div>
+
+            <div class="camera-capture">
+                <video id="camera-video" autoplay playsinline muted></video>
+                <img id="server-camera" src="/raw_video_feed" alt="server camera" hidden>
+                <canvas id="capture-canvas" hidden></canvas>
+                <div class="capture-overlay">
+                    <span id="pose-hint">正视摄像头</span>
+                    <span id="quality-hint">等待采集</span>
+                </div>
+            </div>
+
+            <div class="capture-controls">
+                <button type="button" class="btn-register" id="btn-camera">打开摄像头</button>
+                <button type="submit" class="btn-register">生成身份模板</button>
+            </div>
+
+            <div class="quality-meter">
+                <span class="quality-fill" id="quality-fill"></span>
+            </div>
+            <div class="quality-diagnostics" id="quality-diagnostics">
+                <div><span>综合质量</span><b id="diag-quality">--</b></div>
+                <div><span>清晰度</span><b id="diag-sharpness">--</b></div>
+                <div><span>亮度</span><b id="diag-brightness">--</b></div>
+                <div><span>脸部尺寸</span><b id="diag-size">--</b></div>
+                <div><span>姿态</span><b id="diag-pose">--</b></div>
+                <div><span>检测置信</span><b id="diag-det">--</b></div>
+            </div>
+
+            <div class="pose-list" id="pose-list"></div>
+
+            <div class="upload-zone" id="upload-zone">
+                <div class="upload-icon">IMG</div>
+                <p>也可拖拽多张正脸/侧脸照片到此处补充样本</p>
+                <p class="upload-hint">建议至少 6 张：正脸、左转、右转、抬头、低头、微笑/自然表情</p>
+                <input type="file" id="photo-input" name="photo" accept="image/*" multiple hidden>
+            </div>
+        </form>
+        <div id="register-msg" class="register-msg"></div>
+    </div>
+
+    <div class="panel database-panel">
+        <div class="panel-header">
+            <span class="panel-icon">●</span>
+            <span class="panel-title">已注册人员数据库</span>
+            <span class="panel-badge" id="db-count">0 人</span>
+        </div>
+        <div class="personnel-grid" id="personnel-grid">
+            <div class="empty-state">暂无注册人员</div>
+        </div>
+    </div>
+</div>
+
+<div class="modal-backdrop" id="edit-modal" hidden>
+    <div class="modal-panel">
+        <div class="panel-header">
+            <span class="panel-icon">EDIT</span>
+            <span class="panel-title">人员档案编辑</span>
+            <button class="mini-btn" type="button" id="btn-edit-close">关闭</button>
+        </div>
+        <form id="edit-form" class="settings-form">
+            <input type="hidden" id="edit-id">
+            <div class="form-group">
+                <label>姓名</label>
+                <input type="text" id="edit-name" required>
+            </div>
+            <div class="form-group">
+                <label>人员类别</label>
+                <select id="edit-role">
+                    <option value="医护人员">医护人员</option>
+                    <option value="隔离患者">隔离患者</option>
+                    <option value="出院限制期患者">出院限制期患者</option>
+                    <option value="行政人员">行政人员</option>
+                    <option value="访客">访客</option>
+                </select>
+            </div>
+            <div class="radiation-profile-form" id="edit-profile">
+                <div class="profile-title">患者级放射性档案</div>
+                <div class="profile-grid">
+                    <div class="form-group">
+                        <label>核素类型</label>
+                        <select id="edit-radionuclide">
+                            <option value="I-131">I-131</option>
+                            <option value="F-18">F-18</option>
+                            <option value="Tc-99m">Tc-99m</option>
+                            <option value="Lu-177">Lu-177</option>
+                            <option value="Ga-68">Ga-68</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>给药活度 MBq</label>
+                        <input type="number" id="edit-activity" min="0" step="1">
+                    </div>
+                    <div class="form-group">
+                        <label>给药/录入时间</label>
+                        <input type="datetime-local" id="edit-admin-time">
+                    </div>
+                    <div class="form-group">
+                        <label>出院时间</label>
+                        <input type="datetime-local" id="edit-release-time">
+                    </div>
+                    <div class="form-group">
+                        <label>出院 1m 实测剂量率 uSv/h</label>
+                        <input type="number" id="edit-release-rate" min="0" step="0.1">
+                    </div>
+                    <div class="form-group">
+                        <label>有效半衰期 h</label>
+                        <input type="number" id="edit-effective-half-life" min="0" step="0.1">
+                    </div>
+                    <div class="form-group">
+                        <label>档案状态</label>
+                        <select id="edit-profile-status">
+                            <option value="active">院内/隔离中</option>
+                            <option value="discharged_restricted">已出院限制期</option>
+                            <option value="cleared">已解除限制</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>可信度</label>
+                        <select id="edit-confidence">
+                            <option value="medium">按给药时间估算</option>
+                            <option value="high">含出院实测值</option>
+                            <option value="low">仅默认保守估算</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>备注</label>
+                    <input type="text" id="edit-notes" placeholder="例如：复测剂量率、限制期说明、病区编号">
+                </div>
+                <div class="decay-panel" id="edit-decay-panel">
+                    <div class="decay-head">
+                        <span>患者辐射衰减估算</span>
+                        <b id="decay-current">--</b>
+                    </div>
+                    <div class="decay-meta" id="decay-meta">--</div>
+                    <div class="decay-bars" id="decay-bars"></div>
+                    <div class="profile-note" id="decay-note"></div>
+                </div>
+            </div>
+            <button type="submit" class="btn-register">保存档案</button>
+            <div id="edit-msg" class="register-msg"></div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const posePlan = [
+    { key: 'front', label: '正视摄像头', hint: '正视摄像头，保持脸部完整清晰' },
+    { key: 'right', label: '缓慢向左转头', hint: '缓慢向左转头，到位后停住一会儿' },
+    { key: 'left', label: '缓慢向右转头', hint: '缓慢向右转头，到位后停住一会儿' },
+    { key: 'up', label: '轻微抬头', hint: '轻微抬头，不要离开画面' },
+    { key: 'down', label: '轻微低头', hint: '轻微低头，眼鼻口仍需可见' },
+    { key: 'front2', label: '回到正脸', hint: '回到正脸，系统会选最佳补强帧' }
+];
+const captured = [];
+let stream = null;
+let captureMode = 'server';
+let autoCaptureTimer = null;
+let autoCaptureBusy = false;
+let poseIndex = 0;
+let poseStartedAt = 0;
+let bestCandidate = null;
+let poseAttempts = 0;
+
+const enrollmentGate = {
+    observeMs: 1500,
+    targetQuality: 0.64,
+    minimumQuality: 0.50,
+    fallbackQuality: 0.54,
+    maxWaitMs: 8500,
+    tickMs: 650
+};
+
+const video = document.getElementById('camera-video');
+const canvas = document.getElementById('capture-canvas');
+const serverCamera = document.getElementById('server-camera');
+const poseHint = document.getElementById('pose-hint');
+const qualityHint = document.getElementById('quality-hint');
+const qualityFill = document.getElementById('quality-fill');
+const sampleCount = document.getElementById('sample-count');
+const poseList = document.getElementById('pose-list');
+const registerForm = document.getElementById('register-form');
+const registerMsg = document.getElementById('register-msg');
+const personnelGrid = document.getElementById('personnel-grid');
+const dbCount = document.getElementById('db-count');
+const uploadZone = document.getElementById('upload-zone');
+const photoInput = document.getElementById('photo-input');
+const roleSelect = document.getElementById('person-role');
+const profileForm = document.getElementById('radiation-profile-form');
+const radioactiveRoles = ['隔离患者', '出院限制期患者'];
+const editModal = document.getElementById('edit-modal');
+const editForm = document.getElementById('edit-form');
+const editRole = document.getElementById('edit-role');
+const editProfile = document.getElementById('edit-profile');
+
+renderPoseList();
+setDefaultProfileTime();
+toggleProfileForm();
+setPose(0);
+
+roleSelect.addEventListener('change', toggleProfileForm);
+editRole.addEventListener('change', toggleEditProfile);
+
+function toggleProfileForm() {
+    profileForm.hidden = !radioactiveRoles.includes(roleSelect.value);
+}
+
+function toggleEditProfile() {
+    editProfile.hidden = !radioactiveRoles.includes(editRole.value);
+    document.getElementById('edit-decay-panel').hidden = editProfile.hidden;
+}
+
+function setDefaultProfileTime() {
+    const now = new Date();
+    now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+    document.getElementById('profile-admin-time').value = now.toISOString().slice(0, 16);
+}
+
+document.getElementById('btn-camera').addEventListener('click', async () => {
+    if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+    }
+    video.hidden = true;
+    serverCamera.hidden = false;
+    serverCamera.src = '/raw_video_feed?enroll=' + Date.now();
+    captureMode = 'server';
+    qualityHint.textContent = 'C922 backend camera ready, starting pose check';
+    setPose(0);
+    startAutoCapture();
+});
+
+uploadZone.addEventListener('click', () => photoInput.click());
+uploadZone.addEventListener('dragover', e => { e.preventDefault(); uploadZone.classList.add('dragover'); });
+uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('dragover'));
+uploadZone.addEventListener('drop', async e => {
+    e.preventDefault();
+    uploadZone.classList.remove('dragover');
+    await addFiles(e.dataTransfer.files);
+});
+photoInput.addEventListener('change', async () => addFiles(photoInput.files));
+
+function setPose(index) {
+    poseIndex = Math.min(index, posePlan.length - 1);
+    poseStartedAt = Date.now();
+    bestCandidate = null;
+    poseAttempts = 0;
+    poseHint.textContent = posePlan[poseIndex].hint;
+    qualityHint.textContent = `正在寻找${posePlan[poseIndex].label}最佳帧`;
+    renderPoseList();
+}
+
+function startAutoCapture() {
+    stopAutoCapture();
+    autoCaptureTimer = setInterval(async () => {
+        if (autoCaptureBusy || captured.length >= posePlan.length) {
+            if (captured.length >= posePlan.length) stopAutoCapture();
+            return;
+        }
+        autoCaptureBusy = true;
+        try {
+            await evaluateCurrentFrameForPose();
+        } finally {
+            autoCaptureBusy = false;
+        }
+    }, enrollmentGate.tickMs);
+}
+
+function stopAutoCapture() {
+    if (autoCaptureTimer) clearInterval(autoCaptureTimer);
+    autoCaptureTimer = null;
+}
+
+async function getCurrentFrameBlob() {
+    if (captureMode === 'server') {
+        const resp = await fetch('/camera_snapshot?ts=' + Date.now());
+        if (!resp.ok) throw new Error('后端摄像头暂无画面');
+        return await resp.blob();
+    }
+    if (!stream) {
+        captureMode = 'server';
+        serverCamera.hidden = false;
+        video.hidden = true;
+        const resp = await fetch('/camera_snapshot?ts=' + Date.now());
+        if (!resp.ok) throw new Error('请先打开摄像头');
+        return await resp.blob();
+    }
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 720;
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    return await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+}
+
+async function evaluateCurrentFrameForPose() {
+    const currentPose = posePlan[poseIndex];
+    poseAttempts += 1;
+    let blob;
+    try {
+        blob = await getCurrentFrameBlob();
+    } catch (err) {
+        qualityHint.textContent = err.message;
+        return;
+    }
+
+    const fd = new FormData();
+    fd.append('photo', blob, `pose_${currentPose.key}_${Date.now()}.jpg`);
+    fd.append('expected_pose', currentPose.key);
+    fd.append('quality_threshold', String(enrollmentGate.minimumQuality));
+    const resp = await fetch('/api/personnel/quality', { method: 'POST', body: fd });
+    const data = await resp.json();
+    const q = Number(data.quality || 0);
+    const pose = data.pose || {};
+    const poseAccepted = isPoseAccepted(currentPose.key, pose, data.pose_match);
+    const targetQuality = getPoseTargetQuality(currentPose.key);
+    qualityFill.style.width = Math.round(q * 100) + '%';
+    updateDiagnostics(data);
+
+    if (poseAccepted && q >= enrollmentGate.minimumQuality && (!bestCandidate || q > bestCandidate.quality)) {
+        bestCandidate = {
+            blob,
+            quality: q,
+            pose: currentPose.label,
+            mode: q >= targetQuality ? 'optimal' : 'best_seen',
+            diagnostics: data
+        };
+    }
+
+    const dwellMs = Date.now() - poseStartedAt;
+    const reachedTarget = bestCandidate && bestCandidate.quality >= targetQuality && dwellMs >= enrollmentGate.observeMs;
+    const timedFallback = bestCandidate && bestCandidate.quality >= enrollmentGate.fallbackQuality && dwellMs >= enrollmentGate.maxWaitMs;
+    if (reachedTarget || timedFallback) {
+        acceptBestCandidate(currentPose, timedFallback);
+        return;
+    }
+
+    const waitLeft = Math.max(0, Math.ceil((enrollmentGate.maxWaitMs - dwellMs) / 1000));
+    const bestText = bestCandidate ? bestCandidate.quality.toFixed(2) : '--';
+    const modeText = bestCandidate
+        ? `已找到可用帧 Q=${bestText}，继续等待更清晰画面`
+        : `${data.reason || '姿态检测'}，请保持到位`;
+    qualityHint.textContent = `${modeText} · 当前 ${pose.label || '--'} · Q=${q.toFixed(2)} · 目标 ${targetQuality.toFixed(2)} · ${waitLeft}s`;
+}
+
+function acceptBestCandidate(currentPose, fallback) {
+    captured.push({
+        blob: bestCandidate.blob,
+        name: `pose_${currentPose.key}_${captured.length + 1}.jpg`,
+        quality: bestCandidate.quality,
+        pose: currentPose.label,
+        capture_mode: fallback ? 'fallback_best' : 'optimal_best'
+    });
+    sampleCount.textContent = captured.length + ' 样本';
+    if (captured.length >= posePlan.length) {
+        const avg = captured.reduce((sum, item) => sum + Number(item.quality || 0), 0) / Math.max(1, captured.length);
+        const fallbackCount = captured.filter(item => item.capture_mode === 'fallback_best').length;
+        qualityHint.textContent = `采集完成 · ${captured.length} 个姿态样本 · 平均Q=${avg.toFixed(2)}${fallbackCount ? ` · ${fallbackCount}帧建议后续补录` : ''}`;
+        stopAutoCapture();
+        renderPoseList();
+        return;
+    }
+    const msg = fallback
+        ? `已采用当前最佳帧 Q=${bestCandidate.quality.toFixed(2)}，避免卡在该姿态`
+        : `已锁定最佳帧 Q=${bestCandidate.quality.toFixed(2)}，进入下一姿态`;
+    setPose(poseIndex + 1);
+    qualityHint.textContent = msg;
+}
+
+function getPoseTargetQuality(key) {
+    if (key === 'front' || key === 'front2') return 0.66;
+    if (key === 'up' || key === 'down') return 0.61;
+    return enrollmentGate.targetQuality;
+}
+
+function isPoseAccepted(expected, pose, serverMatch) {
+    if (serverMatch) return true;
+    const label = pose.label || 'unknown';
+    const yaw = Number(pose.yaw || 0);
+    const pitch = Number(pose.pitch || 0);
+    if (expected === 'front' || expected === 'front2' || expected === 'expression') {
+        return label === 'front' || (Math.abs(yaw) <= 12 && Math.abs(pitch) <= 10);
+    }
+    if (expected === 'left') return label === 'left' || yaw <= -7;
+    if (expected === 'right') return label === 'right' || yaw >= 7;
+    if (expected === 'up') return label === 'up' || pitch >= 6;
+    if (expected === 'down') return label === 'down' || pitch <= -6;
+    return label !== 'unknown';
+}
+function updateDiagnostics(data) {
+    const pose = data.pose || {};
+    document.getElementById('diag-quality').textContent = Number(data.quality || 0).toFixed(2);
+    document.getElementById('diag-sharpness').textContent = `${Number(data.sharpness_score || 0).toFixed(2)} / ${Number(data.sharpness || 0).toFixed(0)}`;
+    document.getElementById('diag-brightness').textContent = `${Number(data.brightness_score || 0).toFixed(2)} / ${Number(data.brightness || 0).toFixed(0)}`;
+    document.getElementById('diag-size').textContent = `${data.face_width || 0}×${data.face_height || 0}`;
+    document.getElementById('diag-pose').textContent = `${pose.label || '--'} Y${Number(pose.yaw || 0).toFixed(0)} P${Number(pose.pitch || 0).toFixed(0)}`;
+    document.getElementById('diag-det').textContent = Number(data.det_score || 0).toFixed(2);
+}
+
+async function addFiles(files) {
+    for (const file of files) {
+        captured.push({ blob: file, name: file.name, quality: 0.75, pose: '文件补充' });
+    }
+    sampleCount.textContent = captured.length + ' 样本';
+    renderPoseList();
+}
+
+function renderPoseList() {
+    poseList.innerHTML = posePlan.map((pose, idx) => {
+        const done = idx < captured.length;
+        const active = idx === poseIndex && captured.length < posePlan.length;
+        return `<span class="pose-chip ${done ? 'done' : ''} ${active ? 'active' : ''}">${idx + 1}. ${pose.label}</span>`;
+    }).join('');
+}
+
+registerForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const name = document.getElementById('person-name').value.trim();
+    const role = document.getElementById('person-role').value;
+    if (!name) {
+        registerMsg.textContent = '姓名不能为空';
+        registerMsg.className = 'register-msg error';
+        return;
+    }
+    if (captured.length < 3) {
+        registerMsg.textContent = '至少需要 3 张合格样本，建议 6 张以上';
+        registerMsg.className = 'register-msg error';
+        return;
+    }
+
+    const fd = new FormData();
+    fd.append('name', name);
+    fd.append('role', role);
+    fd.append('quality_threshold', '0.48');
+    if (!profileForm.hidden) {
+        profileForm.querySelectorAll('input, select').forEach(el => fd.append(el.name, el.value));
+    }
+    captured.forEach((item, idx) => fd.append('photos', item.blob, item.name || `sample_${idx}.jpg`));
+    registerMsg.textContent = '正在生成多样本人脸身份模板...';
+    registerMsg.className = 'register-msg info';
+
+    const resp = await fetch('/api/personnel/enroll', { method: 'POST', body: fd });
+    const data = await resp.json();
+    if (data.success) {
+        registerMsg.textContent = `${data.message}，接受 ${data.accepted} 张，模板质量 ${Number(data.template_quality).toFixed(2)}`;
+        registerMsg.className = 'register-msg success';
+        captured.length = 0;
+        poseIndex = 0;
+        setPose(0);
+        sampleCount.textContent = '0 样本';
+        qualityFill.style.width = '0%';
+        registerForm.reset();
+        setDefaultProfileTime();
+        toggleProfileForm();
+        renderPoseList();
+        stopAutoCapture();
+        loadPersonnel();
+    } else {
+        registerMsg.textContent = data.error || '注册失败';
+        registerMsg.className = 'register-msg error';
+    }
+});
+
+async function loadPersonnel() {
+    try {
+        const resp = await fetch('/api/personnel');
+        const data = await resp.json();
+        const list = data.personnel || [];
+        dbCount.textContent = list.length + ' 人';
+        if (list.length === 0) {
+            personnelGrid.innerHTML = '<div class="empty-state">暂无注册人员</div>';
+            return;
+        }
+        personnelGrid.innerHTML = list.map(p => `
+            <div class="person-card">
+                <div class="person-info">
+                    <span class="person-name">${p.name}</span>
+                    <span class="person-role">${p.role} · ${p.sample_count || 1} 样本 · Q=${Number(p.template_quality || 0).toFixed(2)}</span>
+                    ${p.radionuclide ? `<span class="person-role">核素档案 ${p.radionuclide} · ${Number(p.administered_activity_mbq || 0).toFixed(0)} MBq · ${p.profile_status || 'active'} · ${p.confidence_level || 'medium'}</span>` : ''}
+                </div>
+                <div class="person-actions">
+                    <button class="mini-btn" data-profile-id="${p.id}">档案</button>
+                    <button class="mini-btn" data-edit-id="${p.id}">编辑</button>
+                    <button class="btn-delete" data-delete-id="${p.id}">删除</button>
+                </div>
+            </div>
+        `).join('');
+    } catch (err) { console.error(err); }
+}
+
+async function deletePerson(id) {
+    if (!confirm('确认删除该人员记录？')) return;
+    await fetch(`/api/personnel/${id}`, { method: 'DELETE' });
+    loadPersonnel();
+}
+
+function toLocalInput(value) {
+    if (!value) return '';
+    return String(value).replace(' ', 'T').slice(0, 16);
+}
+
+async function openEditModal(id) {
+    const resp = await fetch(`/api/personnel/${id}`);
+    const data = await resp.json();
+    if (!resp.ok) {
+        alert(data.error || '读取人员档案失败');
+        return;
+    }
+    const p = data.person;
+    const profile = p.radiation_profile || {};
+    document.getElementById('edit-id').value = p.id;
+    document.getElementById('edit-name').value = p.name || '';
+    editRole.value = p.role || '医护人员';
+    document.getElementById('edit-radionuclide').value = profile.radionuclide || 'I-131';
+    document.getElementById('edit-activity').value = profile.administered_activity_mbq ?? '';
+    document.getElementById('edit-admin-time').value = toLocalInput(profile.administration_time);
+    document.getElementById('edit-release-time').value = toLocalInput(profile.release_time);
+    document.getElementById('edit-release-rate').value = profile.release_dose_rate_1m_uSv_h ?? '';
+    document.getElementById('edit-effective-half-life').value = profile.effective_half_life_h ?? '';
+    document.getElementById('edit-profile-status').value = profile.profile_status || 'active';
+    document.getElementById('edit-confidence').value = profile.confidence_level || 'medium';
+    document.getElementById('edit-notes').value = profile.notes || '';
+    document.getElementById('edit-msg').textContent = `模板质量 ${Number(p.template_quality || 0).toFixed(2)}，样本 ${p.sample_count || 1} 张；编辑不会重算人脸模板。`;
+    document.getElementById('edit-msg').className = 'register-msg info';
+    toggleEditProfile();
+    await loadDecayPanel(p.id);
+    editModal.hidden = false;
+}
+
+function closeEditModal() {
+    editModal.hidden = true;
+}
+
+function doseRateText(v) {
+    v = Number(v || 0);
+    return v >= 1000 ? (v / 1000).toFixed(2) + ' mSv/h' : v.toFixed(1) + ' uSv/h';
+}
+
+async function loadDecayPanel(id) {
+    const panel = document.getElementById('edit-decay-panel');
+    if (editProfile.hidden) {
+        panel.hidden = true;
+        return;
+    }
+    panel.hidden = false;
+    const resp = await fetch(`/api/personnel/${id}/radiation/timeline`);
+    const data = await resp.json();
+    if (!data.current) {
+        document.getElementById('decay-current').textContent = '--';
+        document.getElementById('decay-meta').textContent = data.note || '暂无患者核素档案';
+        document.getElementById('decay-bars').innerHTML = '';
+        document.getElementById('decay-note').textContent = '';
+        return;
+    }
+    const current = data.current;
+    document.getElementById('decay-current').textContent = doseRateText(current.dose_rate_1m_uSv_h);
+    document.getElementById('decay-meta').textContent = `${current.radionuclide} · ${current.method} · ${current.confidence} · 有效半衰期 ${Number(current.effective_half_life_h || 0).toFixed(1)} h · 已经过 ${Number(current.elapsed_h || 0).toFixed(1)} h`;
+    const maxRate = Math.max(...(data.points || []).map(p => Number(p.dose_rate_1m_uSv_h || 0)), 1);
+    document.getElementById('decay-bars').innerHTML = (data.points || []).map(p => {
+        const width = Math.max(2, Number(p.dose_rate_1m_uSv_h || 0) / maxRate * 100);
+        return `<div class="decay-row">
+            <span>${p.offset_h}h</span>
+            <div class="decay-track"><i style="width:${width}%"></i></div>
+            <b>${doseRateText(p.dose_rate_1m_uSv_h)}</b>
+        </div>`;
+    }).join('');
+    document.getElementById('decay-note').textContent = data.formula_note || '';
+}
+
+editForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const id = document.getElementById('edit-id').value;
+    const role = editRole.value;
+    const payload = {
+        name: document.getElementById('edit-name').value.trim(),
+        role
+    };
+    if (radioactiveRoles.includes(role)) {
+        payload.radiation_profile = {
+            radionuclide: document.getElementById('edit-radionuclide').value,
+            administered_activity_mbq: document.getElementById('edit-activity').value || 0,
+            administration_time: document.getElementById('edit-admin-time').value,
+            release_time: document.getElementById('edit-release-time').value,
+            release_dose_rate_1m_uSv_h: document.getElementById('edit-release-rate').value,
+            effective_half_life_h: document.getElementById('edit-effective-half-life').value,
+            attenuation_factor: 1.0,
+            profile_status: document.getElementById('edit-profile-status').value,
+            confidence_level: document.getElementById('edit-confidence').value,
+            notes: document.getElementById('edit-notes').value
+        };
+    }
+    const resp = await fetch(`/api/personnel/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+    const data = await resp.json();
+    const msg = document.getElementById('edit-msg');
+    if (data.success) {
+        msg.textContent = '档案已保存，实时识别缓存已刷新。';
+        msg.className = 'register-msg success';
+        await loadPersonnel();
+        setTimeout(closeEditModal, 500);
+    } else {
+        msg.textContent = data.error || '保存失败';
+        msg.className = 'register-msg error';
+    }
+});
+
+document.getElementById('btn-edit-close').addEventListener('click', closeEditModal);
+personnelGrid.addEventListener('click', e => {
+    const profileButton = e.target.closest('[data-profile-id]');
+    if (profileButton) {
+        window.location.href = `/personnel/${profileButton.dataset.profileId}/profile`;
+        return;
+    }
+    const editButton = e.target.closest('[data-edit-id]');
+    if (editButton) {
+        openEditModal(Number(editButton.dataset.editId));
+        return;
+    }
+    const deleteButton = e.target.closest('[data-delete-id]');
+    if (deleteButton) {
+        deletePerson(Number(deleteButton.dataset.deleteId));
+    }
+});
+
+loadPersonnel();
+</script>
+{% endblock %}

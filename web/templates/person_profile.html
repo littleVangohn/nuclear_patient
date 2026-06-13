@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+{% block nav_personnel %}active{% endblock %}
+
+{% block content %}
+<div class="profile-page">
+    <div class="panel profile-main">
+        <div class="panel-header">
+            <span class="panel-icon">ID</span>
+            <span class="panel-title">人员安全档案</span>
+            <a class="mini-btn" href="/personnel">返回人员库</a>
+        </div>
+        <div class="profile-head">
+            <div>
+                <h1 id="person-name">--</h1>
+                <p id="person-role">--</p>
+            </div>
+            <div class="profile-status" id="profile-status">LOADING</div>
+        </div>
+        <div class="detail-grid">
+            <div class="detail-card"><span>人脸样本</span><b id="sample-count">--</b></div>
+            <div class="detail-card"><span>模板质量</span><b id="template-quality">--</b></div>
+            <div class="detail-card"><span>最近识别</span><b id="last-seen">--</b></div>
+            <div class="detail-card"><span>最近接触</span><b id="last-contact">--</b></div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <span class="panel-icon">DOSE</span>
+            <span class="panel-title">接触与剂量摘要</span>
+        </div>
+        <div class="detail-grid">
+            <div class="detail-card"><span>接触事件</span><b id="contact-events">0</b></div>
+            <div class="detail-card"><span>累计剂量</span><b id="total-dose">0 uSv</b></div>
+            <div class="detail-card"><span>最近最小距离</span><b id="min-distance">--</b></div>
+            <div class="detail-card"><span>最高剂量率</span><b id="max-dose-rate">--</b></div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <span class="panel-icon">NUC</span>
+            <span class="panel-title">个人核素档案</span>
+        </div>
+        <div class="model-list" id="radiation-profile">
+            <div class="empty-state">该人员没有患者级核素档案</div>
+        </div>
+    </div>
+
+    <div class="panel profile-table-panel">
+        <div class="panel-header">
+            <span class="panel-icon">TRACE</span>
+            <span class="panel-title">该人员详细接触史</span>
+        </div>
+        <div class="table-wrap">
+            <table class="trace-table">
+                <thead>
+                    <tr>
+                        <th>时间</th>
+                        <th>来源/对象</th>
+                        <th>距离</th>
+                        <th>剂量率</th>
+                        <th>本次剂量</th>
+                        <th>累计剂量</th>
+                        <th>可信度</th>
+                        <th>级别</th>
+                    </tr>
+                </thead>
+                <tbody id="contacts-body">
+                    <tr><td colspan="8" class="empty-cell">正在加载接触史</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="panel profile-table-panel">
+        <div class="panel-header">
+            <span class="panel-icon">FACE</span>
+            <span class="panel-title">识别出现记录</span>
+        </div>
+        <div class="table-wrap compact-table">
+            <table class="trace-table">
+                <thead>
+                    <tr>
+                        <th>时间</th>
+                        <th>轨迹ID</th>
+                        <th>置信度</th>
+                        <th>画面质量</th>
+                        <th>状态</th>
+                    </tr>
+                </thead>
+                <tbody id="recognitions-body">
+                    <tr><td colspan="5" class="empty-cell">正在加载识别记录</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const personId = {{ person_id }};
+
+function doseRateText(v) {
+    v = Number(v || 0);
+    return v >= 1000 ? (v / 1000).toFixed(2) + ' mSv/h' : v.toFixed(1) + ' uSv/h';
+}
+
+function doseText(v) {
+    v = Number(v || 0);
+    return v >= 1000 ? (v / 1000).toFixed(3) + ' mSv' : v.toFixed(3) + ' uSv';
+}
+
+function timeText(v) {
+    return v ? String(v).replace('T', ' ').slice(0, 19) : '--';
+}
+
+function confidenceText(v) {
+    v = Number(v || 0);
+    return v ? (v * 100).toFixed(1) + '%' : '--';
+}
+
+function renderProfile(profile) {
+    const box = document.getElementById('radiation-profile');
+    if (!profile) {
+        box.innerHTML = '<div class="empty-state">该人员没有患者级核素档案</div>';
+        return;
+    }
+    const rows = [
+        ['核素', profile.radionuclide || '--'],
+        ['给药活度', `${Number(profile.administered_activity_mbq || 0).toFixed(0)} MBq`],
+        ['给药/录入时间', timeText(profile.administration_time)],
+        ['出院时间', timeText(profile.release_time)],
+        ['出院1m实测剂量率', profile.release_dose_rate_1m_uSv_h == null ? '--' : doseRateText(profile.release_dose_rate_1m_uSv_h)],
+        ['有效半衰期', profile.effective_half_life_h ? `${Number(profile.effective_half_life_h).toFixed(1)} h` : '默认物理半衰期'],
+        ['档案状态', profile.profile_status || '--'],
+        ['可信度', profile.confidence_level || '--'],
+        ['备注', profile.notes || '--']
+    ];
+    box.innerHTML = rows.map(([k, v]) => `<div class="model-row"><span>${k}</span><b>${v}</b></div>`).join('');
+}
+
+function renderContacts(rows) {
+    const body = document.getElementById('contacts-body');
+    if (!rows.length) {
+        body.innerHTML = '<tr><td colspan="8" class="empty-cell">暂无该人员接触记录</td></tr>';
+        return;
+    }
+    body.innerHTML = rows.map(row => `
+        <tr class="${row.alert_level || ''}" data-event-id="${row.id}">
+            <td>${timeText(row.timestamp)}</td>
+            <td>${row.source_name || row.person_name || '--'}</td>
+            <td>${Number(row.distance_m || 0).toFixed(2)} m</td>
+            <td>${doseRateText(row.dose_rate_uSv_h)}</td>
+            <td>${doseText(row.incremental_dose_uSv)}</td>
+            <td>${doseText(row.cumulative_dose_uSv)}</td>
+            <td>${row.dose_method || '--'} · ${row.dose_confidence || '--'}</td>
+            <td>${row.alert_level || '--'}</td>
+        </tr>
+    `).join('');
+}
+
+function renderRecognitions(rows) {
+    const body = document.getElementById('recognitions-body');
+    if (!rows.length) {
+        body.innerHTML = '<tr><td colspan="5" class="empty-cell">暂无该人员识别记录</td></tr>';
+        return;
+    }
+    body.innerHTML = rows.map(row => `
+        <tr>
+            <td>${timeText(row.timestamp)}</td>
+            <td>#${row.track_id}</td>
+            <td>${confidenceText(row.confidence)}</td>
+            <td>${Number(row.quality || 0).toFixed(2)}</td>
+            <td>${row.status || '--'}</td>
+        </tr>
+    `).join('');
+}
+
+async function loadProfile() {
+    const resp = await fetch(`/api/personnel/${personId}/profile`);
+    const data = await resp.json();
+    if (!resp.ok) {
+        document.getElementById('person-name').textContent = data.error || '人员不存在';
+        document.getElementById('profile-status').textContent = 'ERROR';
+        return;
+    }
+    const p = data.person || {};
+    const s = data.summary || {};
+    document.getElementById('person-name').textContent = p.name || '--';
+    document.getElementById('person-role').textContent = `${p.role || '--'} · ID ${p.id}`;
+    document.getElementById('profile-status').textContent = p.radiation_profile ? 'PATIENT PROFILE' : 'IDENTITY PROFILE';
+    document.getElementById('sample-count').textContent = `${p.sample_count || 0} 张`;
+    document.getElementById('template-quality').textContent = Number(p.template_quality || 0).toFixed(2);
+    document.getElementById('last-seen').textContent = timeText(s.last_seen_at);
+    document.getElementById('last-contact').textContent = timeText(s.last_contact_at);
+    document.getElementById('contact-events').textContent = s.contact_events || 0;
+    document.getElementById('total-dose').textContent = doseText(s.total_dose_uSv);
+    document.getElementById('min-distance').textContent = s.min_distance_m ? `${Number(s.min_distance_m).toFixed(2)} m` : '--';
+    document.getElementById('max-dose-rate').textContent = doseRateText(s.max_dose_rate_uSv_h);
+    renderProfile(p.radiation_profile);
+    renderContacts(data.contacts || []);
+    renderRecognitions(data.recognitions || []);
+}
+
+document.getElementById('contacts-body').addEventListener('click', e => {
+    const row = e.target.closest('[data-event-id]');
+    if (row) window.location.href = `/contacts/${row.dataset.eventId}`;
+});
+
+loadProfile();
+</script>
+{% endblock %}

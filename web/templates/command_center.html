@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% block nav_command %}active{% endblock %}
+
+{% block content %}
+<div class="command-page">
+    <section class="command-hero panel">
+        <div class="command-video">
+            <img src="/video_feed" alt="实时监控画面">
+            <div class="command-video-hud">
+                <span>视觉-雷达融合走廊监控</span>
+                <b id="cmd-fps">-- FPS</b>
+            </div>
+        </div>
+        <div class="command-stack">
+            <div class="command-title">
+                <span>全院级核素安防指挥大屏</span>
+                <b id="cmd-engine">CUDA / LiDAR</b>
+            </div>
+            <div class="command-metrics">
+                <div><span>实时目标</span><b id="cmd-targets">0</b></div>
+                <div><span>高风险患者</span><b id="cmd-patients">0</b></div>
+                <div><span>证据告警</span><b id="cmd-alerts">0</b></div>
+                <div><span>累计接触</span><b id="cmd-events">0</b></div>
+            </div>
+            <div class="radar-mini" id="radar-mini"></div>
+        </div>
+    </section>
+
+    <section class="command-grid">
+        <div class="panel">
+            <div class="panel-header">
+                <span class="panel-icon">ID</span>
+                <span class="panel-title">实时身份与剂量</span>
+            </div>
+            <div class="command-list" id="cmd-live-targets">
+                <div class="empty-state">等待目标进入监控区域</div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-header">
+                <span class="panel-icon">PAT</span>
+                <span class="panel-title">患者风险卡片</span>
+            </div>
+            <div class="risk-list" id="risk-list">
+                <div class="empty-state">暂无患者核素档案</div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-header">
+                <span class="panel-icon">EV</span>
+                <span class="panel-title">最近证据链</span>
+            </div>
+            <div class="command-list compact" id="cmd-alert-list"></div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-header">
+                <span class="panel-icon">TR</span>
+                <span class="panel-title">接触史溯源</span>
+            </div>
+            <div class="command-list compact" id="cmd-contact-list"></div>
+        </div>
+    </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const socket = io();
+let latestTargets = [];
+
+function doseRateText(v) {
+    v = Number(v || 0);
+    return v >= 1000 ? (v / 1000).toFixed(2) + ' mSv/h' : v.toFixed(1) + ' uSv/h';
+}
+
+function doseText(v) {
+    v = Number(v || 0);
+    return v >= 1000 ? (v / 1000).toFixed(3) + ' mSv' : v.toFixed(3) + ' uSv';
+}
+
+socket.on('targets_update', data => {
+    latestTargets = data.targets || [];
+    document.getElementById('cmd-fps').textContent = `${Number(data.fps || 0).toFixed(1)} FPS`;
+    document.getElementById('cmd-targets').textContent = latestTargets.length;
+    renderLiveTargets();
+});
+
+function renderLiveTargets() {
+    const box = document.getElementById('cmd-live-targets');
+    if (!latestTargets.length) {
+        box.innerHTML = '<div class="empty-state">等待目标进入监控区域</div>';
+        return;
+    }
+    box.innerHTML = latestTargets.map(t => `
+        <div class="command-row ${t.alert_level || 'normal'}">
+            <div>
+                <b>${t.name || '未知'}</b>
+                <span>#${t.track_id} · ${t.role || '--'} · ID ${Number(t.identity_confidence || 0).toFixed(2)} · DET ${Number(t.detector_confidence || 0).toFixed(2)}</span>
+            </div>
+            <div>
+                <b>${Number(t.distance_m || 0).toFixed(2)} m</b>
+                <span>${doseRateText(t.dose_rate_uSv_h)} · 来源 ${t.source_name || '--'}</span>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function refreshCommandData() {
+    const [statusResp, patientsResp, alertsResp, contactsResp, summaryResp, lidarResp] = await Promise.all([
+        fetch('/api/status'),
+        fetch('/api/patients/risk'),
+        fetch('/api/alerts'),
+        fetch('/api/contacts'),
+        fetch('/api/contacts/summary'),
+        fetch('/api/lidar/status')
+    ]);
+    const status = await statusResp.json();
+    const patients = (await patientsResp.json()).patients || [];
+    const alerts = (await alertsResp.json()).alerts || [];
+    const contacts = (await contactsResp.json()).contacts || [];
+    const summary = (await summaryResp.json()).summary || {};
+    const lidar = await lidarResp.json();
+
+    document.getElementById('cmd-engine').textContent = `${status.face_gpu ? 'CUDA' : 'CPU'} · ${status.lidar_mode || 'LiDAR'}`;
+    document.getElementById('cmd-patients').textContent = patients.filter(p => p.risk_level !== 'normal').length;
+    document.getElementById('cmd-alerts').textContent = alerts.length;
+    document.getElementById('cmd-events').textContent = summary.total_events || 0;
+    renderPatients(patients);
+    renderAlerts(alerts.slice(0, 8));
+    renderContacts(contacts.slice(0, 8));
+    renderRadar(lidar);
+}
+
+function renderPatients(patients) {
+    const box = document.getElementById('risk-list');
+    if (!patients.length) {
+        box.innerHTML = '<div class="empty-state">暂无患者核素档案</div>';
+        return;
+    }
+    box.innerHTML = patients.map(p => `
+        <div class="risk-card ${p.risk_level}">
+            <div class="risk-head">
+                <b>${p.name}</b>
+                <span>${p.profile_status}</span>
+            </div>
+            <div class="risk-main">${doseRateText(p.dose_rate_1m_uSv_h)}</div>
+            <div class="risk-meta">${p.radionuclide} · ${Number(p.administered_activity_mbq || 0).toFixed(0)} MBq · ${p.method} · ${p.confidence}</div>
+            <div class="risk-meta">有效半衰期 ${Number(p.effective_half_life_h || 0).toFixed(1)} h · 已经过 ${Number(p.elapsed_h || 0).toFixed(1)} h</div>
+        </div>
+    `).join('');
+}
+
+function renderAlerts(alerts) {
+    const box = document.getElementById('cmd-alert-list');
+    if (!alerts.length) {
+        box.innerHTML = '<div class="empty-state">暂无告警证据</div>';
+        return;
+    }
+    box.innerHTML = alerts.map(a => `
+        <a class="command-row ${a.alert_level || 'warning'}" href="${a.screenshot_url || '/contacts'}" target="_blank">
+            <div><b>${a.person_name || '未知'}</b><span>${a.alert_type} · ${a.source_name || '--'}</span></div>
+            <div><b>${doseRateText(a.dose_rate_uSv_h)}</b><span>${a.timestamp || '--'}</span></div>
+        </a>
+    `).join('');
+}
+
+function renderContacts(contacts) {
+    const box = document.getElementById('cmd-contact-list');
+    if (!contacts.length) {
+        box.innerHTML = '<div class="empty-state">暂无接触事件</div>';
+        return;
+    }
+    box.innerHTML = contacts.map(c => `
+        <a class="command-row ${c.alert_level || 'normal'}" href="/contacts/${c.id}">
+            <div><b>${c.person_name || '未知'}</b><span>${c.role || '--'} · 来源 ${c.source_name || '--'}</span></div>
+            <div><b>${doseText(c.incremental_dose_uSv)}</b><span>${Number(c.distance_m || 0).toFixed(2)} m · ${c.timestamp || '--'}</span></div>
+        </a>
+    `).join('');
+}
+
+function renderRadar(lidar) {
+    const box = document.getElementById('radar-mini');
+    box.innerHTML = `
+        <div class="radar-status">
+            <b>LiDAR ${lidar.mode}</b>
+            <span>${lidar.calibration_ready ? '外参已配置' : '等待外参标定'}</span>
+        </div>
+        ${(lidar.sample_targets || []).map(t => `
+            <div class="radar-dot" style="left:${50 + t.angle_deg * 1.3}%; top:${Math.min(88, 18 + t.distance_m * 13)}%">
+                <span>${t.distance_m.toFixed(1)}m</span>
+            </div>
+        `).join('')}
+    `;
+}
+
+refreshCommandData();
+setInterval(refreshCommandData, 4000);
+</script>
+{% endblock %}

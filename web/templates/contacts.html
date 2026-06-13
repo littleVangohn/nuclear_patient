@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% block nav_contacts %}active{% endblock %}
+
+{% block content %}
+<div class="trace-page">
+    <div class="trace-summary" id="trace-summary">
+        <div class="metric-item">
+            <span class="metric-label">接触事件</span>
+            <span class="metric-value" id="sum-events">0</span>
+            <span class="metric-unit">条</span>
+        </div>
+        <div class="metric-item">
+            <span class="metric-label">涉及人员</span>
+            <span class="metric-value" id="sum-people">0</span>
+            <span class="metric-unit">人</span>
+        </div>
+        <div class="metric-item">
+            <span class="metric-label">近距离接触</span>
+            <span class="metric-value alert-value" id="sum-close">0</span>
+            <span class="metric-unit">次</span>
+        </div>
+        <div class="metric-item">
+            <span class="metric-label">最高风险</span>
+            <span class="metric-value alert-value" id="sum-critical">0</span>
+            <span class="metric-unit">次</span>
+        </div>
+    </div>
+
+    <div class="panel trace-panel">
+        <div class="panel-header">
+            <span class="panel-icon">◎</span>
+            <span class="panel-title">全院级接触史溯源数据库</span>
+            <button class="mini-btn" id="btn-demo">注入演示事件</button>
+            <button class="mini-btn" id="btn-export">导出 CSV</button>
+        </div>
+        <div class="table-wrap">
+            <table class="trace-table">
+                <thead>
+                    <tr>
+                        <th>时间</th>
+                        <th>人员</th>
+                        <th>角色</th>
+                        <th>来源</th>
+                        <th>核素</th>
+                        <th>活度</th>
+                        <th>距离</th>
+                        <th>剂量率</th>
+                        <th>持续</th>
+                        <th>本次剂量</th>
+                        <th>累计剂量</th>
+                        <th>方法</th>
+                        <th>可信度</th>
+                        <th>等级</th>
+                    </tr>
+                </thead>
+                <tbody id="contacts-body">
+                    <tr><td colspan="14" class="empty-cell">暂无接触事件</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="panel trace-panel">
+        <div class="panel-header">
+            <span class="panel-icon">EV</span>
+            <span class="panel-title">告警证据链</span>
+        </div>
+        <div class="table-wrap">
+            <table class="trace-table">
+                <thead>
+                    <tr>
+                        <th>时间</th>
+                        <th>级别</th>
+                        <th>人员</th>
+                        <th>来源</th>
+                        <th>剂量率</th>
+                        <th>模型</th>
+                        <th>告警说明</th>
+                        <th>证据</th>
+                    </tr>
+                </thead>
+                <tbody id="alerts-body">
+                    <tr><td colspan="8" class="empty-cell">暂无告警证据</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let latestContacts = [];
+let latestAlerts = [];
+
+function doseRateText(v) {
+    v = Number(v || 0);
+    return v >= 1000 ? (v / 1000).toFixed(2) + ' mSv/h' : v.toFixed(1) + ' uSv/h';
+}
+
+function doseText(v) {
+    v = Number(v || 0);
+    return v >= 1000 ? (v / 1000).toFixed(3) + ' mSv' : v.toFixed(3) + ' uSv';
+}
+
+async function loadContacts() {
+    const [contactsResp, summaryResp, alertsResp] = await Promise.all([
+        fetch('/api/contacts'),
+        fetch('/api/contacts/summary'),
+        fetch('/api/alerts')
+    ]);
+    latestContacts = (await contactsResp.json()).contacts || [];
+    const summary = (await summaryResp.json()).summary || {};
+    latestAlerts = (await alertsResp.json()).alerts || [];
+
+    document.getElementById('sum-events').textContent = summary.total_events || 0;
+    document.getElementById('sum-people').textContent = summary.unique_people || 0;
+    document.getElementById('sum-close').textContent = summary.close_contacts || 0;
+    document.getElementById('sum-critical').textContent = summary.critical_events || 0;
+
+    const body = document.getElementById('contacts-body');
+    if (!latestContacts.length) {
+        body.innerHTML = '<tr><td colspan="14" class="empty-cell">暂无接触事件</td></tr>';
+        renderAlerts();
+        return;
+    }
+    body.innerHTML = latestContacts.map(row => `
+        <tr class="${row.alert_level || 'normal'}" data-event-id="${row.id}">
+            <td>${row.timestamp || '--'}</td>
+            <td>${row.person_name || '未知'}</td>
+            <td>${row.role || '--'}</td>
+            <td>${row.source_name || '--'}</td>
+            <td>${row.radionuclide}</td>
+            <td>${Number(row.activity_mbq || 0).toFixed(0)} MBq</td>
+            <td>${Number(row.distance_m || 0).toFixed(2)} m</td>
+            <td>${doseRateText(row.dose_rate_uSv_h)}</td>
+            <td>${Number(row.duration_s || 0).toFixed(1)} s</td>
+            <td>${doseText(row.incremental_dose_uSv)}</td>
+            <td>${doseText(row.cumulative_dose_uSv)}</td>
+            <td>${row.dose_method || 'global_fallback'}</td>
+            <td>${row.dose_confidence || 'low'}</td>
+            <td><span class="identity-chip ${row.alert_level || 'normal'}">${row.alert_level}</span></td>
+        </tr>
+    `).join('');
+    renderAlerts();
+}
+
+function renderAlerts() {
+    const body = document.getElementById('alerts-body');
+    if (!latestAlerts.length) {
+        body.innerHTML = '<tr><td colspan="8" class="empty-cell">暂无告警证据</td></tr>';
+        return;
+    }
+    body.innerHTML = latestAlerts.map(row => `
+        <tr class="${row.alert_level || 'warning'}">
+            <td>${row.timestamp || '--'}</td>
+            <td><span class="identity-chip ${row.alert_level || 'warning'}">${row.alert_level || 'warning'}</span></td>
+            <td>${row.person_name || '未知'}</td>
+            <td>${row.source_name || '--'}</td>
+            <td>${doseRateText(row.dose_rate_uSv_h)}</td>
+            <td>${row.dose_method || '--'} · ${row.dose_confidence || '--'}</td>
+            <td>${row.message || row.alert_type || '--'}</td>
+            <td>${row.screenshot_url ? `<a class="evidence-link" href="${row.screenshot_url}" target="_blank">截图</a>` : '--'}</td>
+        </tr>
+    `).join('');
+}
+
+document.getElementById('btn-demo').addEventListener('click', async () => {
+    await fetch('/api/demo/seed', { method: 'POST' });
+    await loadContacts();
+});
+
+document.getElementById('btn-export').addEventListener('click', () => {
+    if (!latestContacts.length) return;
+    const header = ['timestamp','person_name','role','source_name','radionuclide','activity_mbq','distance_m','dose_rate_uSv_h','duration_s','incremental_dose_uSv','cumulative_dose_uSv','dose_method','dose_confidence','alert_level'];
+    const rows = latestContacts.map(row => header.map(key => JSON.stringify(row[key] ?? '')).join(','));
+    const csv = [header.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'radiation_contact_trace.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+});
+
+loadContacts();
+setInterval(loadContacts, 5000);
+
+document.getElementById('contacts-body').addEventListener('click', e => {
+    const row = e.target.closest('tr[data-event-id]');
+    if (row) window.location.href = `/contacts/${row.dataset.eventId}`;
+});
+</script>
+{% endblock %}

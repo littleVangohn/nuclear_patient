@@ -1,0 +1,217 @@
+{% extends "base.html" %}
+{% block nav_demo %}active{% endblock %}
+
+{% block content %}
+<div class="demo-page">
+    <div class="panel health-overview">
+        <div class="panel-header">
+            <span class="panel-icon">DEMO</span>
+            <span class="panel-title">比赛演示控制台</span>
+            <span class="panel-badge" id="demo-badge">CHECKING</span>
+        </div>
+        <div class="demo-actions">
+            <button class="btn-register" id="btn-demo-on" type="button">进入演示模式</button>
+            <button class="btn-register" id="btn-demo-off" type="button">退出演示模式</button>
+            <button class="btn-register" id="btn-clear-evidence" type="button">清空 evidence 截图</button>
+            <button class="btn-register" id="btn-export" type="button">生成队友安全包</button>
+        </div>
+        <div class="health-grid" id="readiness-grid"></div>
+        <div class="register-msg info" id="demo-msg"></div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <span class="panel-icon">VISION</span>
+            <span class="panel-title">视觉识别诊断面板</span>
+            <span class="panel-badge" id="vision-badge">LIVE</span>
+        </div>
+        <div class="health-grid" id="vision-grid"></div>
+        <div class="table-wrap">
+            <table class="trace-table">
+                <tbody id="vision-body"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <span class="panel-icon">FACE</span>
+            <span class="panel-title">人脸录入质量报告</span>
+            <span class="panel-badge" id="face-badge">--</span>
+        </div>
+        <div class="personnel-grid" id="face-quality-list"></div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <span class="panel-icon">PRIV</span>
+            <span class="panel-title">隐私与交接检查</span>
+        </div>
+        <div class="table-wrap">
+            <table class="trace-table">
+                <tbody id="privacy-body"></tbody>
+            </table>
+        </div>
+        <div class="health-suggestions" id="privacy-note"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const msg = document.getElementById('demo-msg');
+
+function row(label, value) {
+    return `<tr><th>${label}</th><td>${value}</td></tr>`;
+}
+
+function card(label, ok, value) {
+    return `<div class="health-card ${ok ? 'ok' : 'warn'}">
+        <span class="health-label">${label}</span>
+        <span class="health-value">${value}</span>
+    </div>`;
+}
+
+function fmtBytes(bytes) {
+    const value = Number(bytes || 0);
+    if (value > 1024 * 1024) return (value / 1024 / 1024).toFixed(2) + ' MB';
+    if (value > 1024) return (value / 1024).toFixed(1) + ' KB';
+    return value + ' B';
+}
+
+async function loadDemoMode() {
+    const resp = await fetch('/api/demo/mode?ts=' + Date.now());
+    const data = await resp.json();
+    const mode = data.demo_mode || {};
+    document.getElementById('demo-badge').textContent = mode.enabled ? 'DEMO ON' : 'NORMAL';
+    document.getElementById('demo-badge').className = mode.enabled ? 'panel-badge badge-ok' : 'panel-badge';
+}
+
+async function setDemoMode(enabled) {
+    const resp = await fetch('/api/demo/mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled, operator_note: 'competition rehearsal' })
+    });
+    const data = await resp.json();
+    msg.textContent = enabled ? '已进入比赛演示模式。' : '已退出演示模式。';
+    msg.className = 'register-msg success';
+    await loadDemoMode();
+}
+
+async function loadReadiness() {
+    const resp = await fetch('/api/demo/readiness?ts=' + Date.now());
+    const data = await resp.json();
+    document.getElementById('readiness-grid').innerHTML = (data.checks || [])
+        .map(c => card(c.label, c.ok, c.value)).join('');
+    if (!data.ready) {
+        msg.textContent = '演示前仍有检查项需要处理。';
+        msg.className = 'register-msg error';
+    }
+}
+
+async function loadVisionDiagnostics() {
+    const resp = await fetch('/api/vision/diagnostics?ts=' + Date.now());
+    const d = await resp.json();
+    const sg = d.safeguards || {};
+    document.getElementById('vision-grid').innerHTML = [
+        card('AI FPS', Number(d.fps || 0) >= 4, Number(d.fps || 0).toFixed(1)),
+        card('检测设备', d.detector && d.detector.device, d.detector ? d.detector.device : '--'),
+        card('照片防误识别', sg.head_geometry_guard && sg.face_guided_detection === false, '人体优先 + 头部几何'),
+        card('身份确认', Number(sg.multi_frame_confirmation || 0) >= 2, `${sg.multi_frame_confirmation || 0} 帧投票`)
+    ].join('');
+    document.getElementById('vision-body').innerHTML = [
+        row('人体检测置信度', `${Number(d.detector?.confidence || 0).toFixed(2)} / box ${Number(d.detector?.min_box_confidence || 0).toFixed(2)}`),
+        row('最大检测框数', d.detector?.max_detections ?? '--'),
+        row('跟踪器内存轨迹', d.tracking?.active_tracker_memory ?? '--'),
+        row('已锁定身份轨迹', d.tracking?.locked_identity_tracks ?? '--'),
+        row('候选投票轨迹', d.tracking?.candidate_vote_tracks ?? '--'),
+        row('人脸 Providers', (d.recognition?.face_providers || []).join(', ')),
+        row('ReID 策略', sg.confirmed_only_reid ? '仅 confirmed 身份进入长期记忆' : '待检查'),
+        row('旧框显示超时', `${sg.display_stale_timeout_s}s`),
+        row('摄像头陈旧帧保护', `${sg.camera_stale_guard_s}s`)
+    ].join('');
+}
+
+async function loadFaceQuality() {
+    const resp = await fetch('/api/face/quality-report?ts=' + Date.now());
+    const data = await resp.json();
+    const summary = data.summary || {};
+    document.getElementById('face-badge').textContent = `${summary.total_people || 0} 人`;
+    const people = data.people || [];
+    document.getElementById('face-quality-list').innerHTML = people.length ? people.map(p => `
+        <div class="person-card ${p.grade === 'weak' ? 'critical' : (p.grade === 'review' ? 'warning' : '')}">
+            <div class="person-info">
+                <span class="person-name">${p.name}</span>
+                <span class="person-role">${p.role} · ${p.sample_count} 样本 · 模板Q=${Number(p.template_quality || 0).toFixed(2)} · 最佳识别=${Number(p.best_confidence || 0).toFixed(2)}</span>
+                <span class="person-role">${(p.warnings || []).length ? p.warnings.join('；') : '模板状态良好'}</span>
+            </div>
+            <div class="person-actions">
+                <button class="mini-btn" onclick="location.href='/personnel/${p.id}/profile'">档案</button>
+                <button class="mini-btn" onclick="location.href='/personnel'">补录</button>
+            </div>
+        </div>
+    `).join('') : '<div class="empty-state">暂无人员模板</div>';
+}
+
+async function loadPrivacyAudit() {
+    const resp = await fetch('/api/privacy/audit?ts=' + Date.now());
+    const data = await resp.json();
+    const sec = data.sections || {};
+    document.getElementById('privacy-body').innerHTML = [
+        row('evidence 截图', `${sec.evidence?.count || 0} 张 · ${fmtBytes(sec.evidence?.bytes)}`),
+        row('logs 调试图片', `${sec.logs?.count || 0} 张 · ${fmtBytes(sec.logs?.bytes)}`),
+        row('registered_faces 样本', `${sec.registered_faces?.count || 0} 张 · ${fmtBytes(sec.registered_faces?.bytes)}`),
+        row('数据库', data.database?.exists ? `${data.database.path} · ${fmtBytes(data.database.bytes)}` : '不存在')
+    ].join('');
+    document.getElementById('privacy-note').innerHTML = `
+        <div class="suggestion-item">${data.recommendation || ''}</div>
+        <div class="suggestion-item">${data.database?.note || ''}</div>
+    `;
+}
+
+async function clearEvidence() {
+    if (!confirm('确认清空 data/evidence 下的截图？此操作不会删除人脸注册样本和日志图片。')) return;
+    const resp = await fetch('/api/privacy/clear-evidence', { method: 'POST' });
+    const data = await resp.json();
+    msg.textContent = `已删除 ${data.removed || 0} 个 evidence 文件，释放 ${fmtBytes(data.bytes_removed)}。`;
+    msg.className = 'register-msg success';
+    await loadPrivacyAudit();
+}
+
+async function exportPackage() {
+    msg.textContent = '正在生成安全交接压缩包...';
+    msg.className = 'register-msg info';
+    const resp = await fetch('/api/export/teammate', { method: 'POST' });
+    const data = await resp.json();
+    if (data.success) {
+        msg.textContent = `安全包已生成：${data.path}（${fmtBytes(data.bytes)}）`;
+        msg.className = 'register-msg success';
+    } else {
+        msg.textContent = data.error || '导出失败';
+        msg.className = 'register-msg error';
+    }
+}
+
+document.getElementById('btn-demo-on').addEventListener('click', () => setDemoMode(true));
+document.getElementById('btn-demo-off').addEventListener('click', () => setDemoMode(false));
+document.getElementById('btn-clear-evidence').addEventListener('click', clearEvidence);
+document.getElementById('btn-export').addEventListener('click', exportPackage);
+
+async function refreshAll() {
+    await Promise.all([
+        loadDemoMode(),
+        loadReadiness(),
+        loadVisionDiagnostics(),
+        loadFaceQuality(),
+        loadPrivacyAudit()
+    ]);
+}
+
+refreshAll();
+setInterval(() => {
+    loadReadiness();
+    loadVisionDiagnostics();
+}, 5000);
+</script>
+{% endblock %}

@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block nav_contacts %}active{% endblock %}
+
+{% block content %}
+<div class="detail-page" data-event-id="{{ event_id }}">
+    <div class="panel detail-main">
+        <div class="panel-header">
+            <span class="panel-icon">TR</span>
+            <span class="panel-title">接触事件详情</span>
+            <a class="mini-btn" href="/contacts">返回接触史</a>
+        </div>
+        <div class="detail-grid">
+            <div class="detail-card">
+                <span>接触人员</span>
+                <b id="detail-person">--</b>
+            </div>
+            <div class="detail-card">
+                <span>放射源来源</span>
+                <b id="detail-source">--</b>
+            </div>
+            <div class="detail-card">
+                <span>距离</span>
+                <b id="detail-distance">--</b>
+            </div>
+            <div class="detail-card">
+                <span>本次剂量</span>
+                <b id="detail-dose">--</b>
+            </div>
+        </div>
+        <div class="timeline-strip" id="event-timeline"></div>
+        <div class="formula-note" id="detail-note"></div>
+    </div>
+
+    <div class="panel detail-evidence">
+        <div class="panel-header">
+            <span class="panel-icon">EV</span>
+            <span class="panel-title">关联告警证据</span>
+        </div>
+        <div class="evidence-grid" id="detail-alerts">
+            <div class="empty-state">暂无关联证据</div>
+        </div>
+    </div>
+
+    <div class="panel detail-model">
+        <div class="panel-header">
+            <span class="panel-icon">MD</span>
+            <span class="panel-title">剂量估算模型</span>
+        </div>
+        <div class="model-list" id="detail-model"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const eventId = document.querySelector('.detail-page').dataset.eventId;
+
+function doseRateText(v) {
+    v = Number(v || 0);
+    return v >= 1000 ? (v / 1000).toFixed(2) + ' mSv/h' : v.toFixed(1) + ' uSv/h';
+}
+
+function doseText(v) {
+    v = Number(v || 0);
+    return v >= 1000 ? (v / 1000).toFixed(3) + ' mSv' : v.toFixed(3) + ' uSv';
+}
+
+async function loadDetail() {
+    const resp = await fetch(`/api/contacts/${eventId}`);
+    const data = await resp.json();
+    if (!resp.ok) {
+        document.getElementById('detail-note').textContent = data.error || '事件不存在';
+        return;
+    }
+    const e = data.event;
+    document.getElementById('detail-person').textContent = e.person_name || '未知';
+    document.getElementById('detail-source').textContent = e.source_name || '--';
+    document.getElementById('detail-distance').textContent = `${Number(e.distance_m || 0).toFixed(2)} m`;
+    document.getElementById('detail-dose').textContent = doseText(e.incremental_dose_uSv);
+    document.getElementById('detail-note').textContent = data.model_note || '';
+    document.getElementById('event-timeline').innerHTML = [
+        ['事件时间', e.timestamp || '--'],
+        ['核素', e.radionuclide || '--'],
+        ['活度', `${Number(e.activity_mbq || 0).toFixed(0)} MBq`],
+        ['剂量率', doseRateText(e.dose_rate_uSv_h)],
+        ['持续时间', `${Number(e.duration_s || 0).toFixed(1)} s`],
+        ['累计剂量', doseText(e.cumulative_dose_uSv)],
+        ['风险等级', e.alert_level || 'normal']
+    ].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+    document.getElementById('detail-model').innerHTML = [
+        ['剂量方法', e.dose_method || '--'],
+        ['可信度', e.dose_confidence || '--'],
+        ['源 Track', e.source_track_id || '--'],
+        ['人员 Track', e.track_id || '--'],
+        ['角色', e.role || '--']
+    ].map(([k, v]) => `<div class="model-row"><span>${k}</span><b>${v}</b></div>`).join('');
+    renderAlerts(data.related_alerts || []);
+}
+
+function renderAlerts(alerts) {
+    const box = document.getElementById('detail-alerts');
+    if (!alerts.length) {
+        box.innerHTML = '<div class="empty-state">暂无关联证据</div>';
+        return;
+    }
+    box.innerHTML = alerts.map(a => `
+        <div class="evidence-card ${a.alert_level || 'warning'}">
+            ${a.screenshot_url ? `<img src="${a.screenshot_url}" alt="证据截图">` : '<div class="empty-state">无截图</div>'}
+            <div>
+                <b>${a.alert_level || 'warning'} · ${a.alert_type}</b>
+                <span>${a.message || '--'}</span>
+                <span>${a.timestamp || '--'} · ${doseRateText(a.dose_rate_uSv_h)}</span>
+            </div>
+        </div>
+    `).join('');
+}
+
+loadDetail();
+</script>
+{% endblock %}

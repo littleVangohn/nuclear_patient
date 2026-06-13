@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block nav_settings %}active{% endblock %}
+
+{% block content %}
+<div class="settings-page knowledge-page">
+    <div class="panel knowledge-guide">
+        <div class="panel-header">
+            <span class="panel-icon">GUIDE</span>
+            <span class="panel-title">核素知识库导览</span>
+            <span class="panel-badge">Clinical Knowledge</span>
+        </div>
+        <div class="guide-body">
+            <div class="guide-title">
+                <h1>肿瘤医院放射性药物知识库</h1>
+                <p>面向核医学病区、PET/SPECT 注射候诊区和靶向核素治疗流程，解释系统为什么要记录“身份、时间、距离、接触史”。</p>
+            </div>
+            <div class="guide-metrics">
+                <div><span>收录核素</span><b id="guide-count">--</b></div>
+                <div><span>覆盖场景</span><b>PET / SPECT / 治疗</b></div>
+                <div><span>建模依据</span><b>半衰期 + 距离 + 时间</b></div>
+            </div>
+            <div class="guide-flow">
+                <div><b>1</b><span>选择核素卡片</span></div>
+                <div><b>2</b><span>查看药物与典型剂量</span></div>
+                <div><b>3</b><span>解释防护和接触追溯逻辑</span></div>
+            </div>
+            <div class="formula-note">
+                本页用于竞赛答辩与知识展示。真实临床释放、解除限制和剂量评价必须以医院剂量仪实测、医学物理师评估和现行规范为准。
+            </div>
+        </div>
+    </div>
+
+    <div class="panel knowledge-detail">
+        <div class="panel-header">
+            <span class="panel-icon">INFO</span>
+            <span class="panel-title">放射性药物详情</span>
+            <span class="panel-badge" id="detail-badge">请选择核素</span>
+        </div>
+        <div class="nuclide-detail" id="nuclide-detail">
+            <div class="empty-state">点击下方任意核素卡片查看详细知识</div>
+        </div>
+    </div>
+
+    <div class="panel model-example-panel">
+        <div class="panel-header">
+            <span class="panel-icon">MODEL</span>
+            <span class="panel-title">距离-剂量率模型示例</span>
+            <span class="panel-badge" id="estimate-badge">Select Nuclide</span>
+        </div>
+        <div class="table-wrap">
+            <table class="trace-table">
+                <thead>
+                    <tr>
+                        <th>距离</th>
+                        <th>估算剂量率</th>
+                        <th>示例源项</th>
+                    </tr>
+                </thead>
+                <tbody id="estimate-body"></tbody>
+            </table>
+        </div>
+        <div class="formula-note">
+            表格随当前点击的核素自动切换，使用知识库内置示例活度演示 H_dot(r) = Gamma * A / r^2。系统实际运行时优先使用人员档案中的个人核素信息和出院 1 m 实测剂量率。
+        </div>
+    </div>
+
+    <div class="panel catalog-panel">
+        <div class="panel-header">
+            <span class="panel-icon">LIB</span>
+            <span class="panel-title">肿瘤医院常见核素与放射性药物</span>
+            <span class="panel-badge" id="catalog-count">0 项</span>
+        </div>
+        <div class="catalog-grid knowledge-grid" id="catalog-grid"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let catalog = [];
+let selectedSymbol = '';
+
+function doseText(v) {
+    v = Number(v || 0);
+    return v >= 1000 ? (v / 1000).toFixed(2) + ' mSv/h' : v.toFixed(1) + ' uSv/h';
+}
+
+function halfLifeText(hours) {
+    hours = Number(hours || 0);
+    if (hours >= 48) return `${(hours / 24).toFixed(2)} d`;
+    if (hours >= 2) return `${hours.toFixed(2)} h`;
+    return `${(hours * 60).toFixed(1)} min`;
+}
+
+async function loadKnowledgeBase() {
+    const catalogResp = await fetch('/api/radiation/catalog');
+    catalog = (await catalogResp.json()).radionuclides || [];
+    selectedSymbol = (catalog[0] && catalog[0].symbol) || '';
+
+    document.getElementById('guide-count').textContent = `${catalog.length} 项`;
+    renderCatalog();
+    renderDetail(catalog.find(n => n.symbol === selectedSymbol) || catalog[0]);
+}
+
+function renderEstimateForNuclide(n) {
+    const body = document.getElementById('estimate-body');
+    if (!n) {
+        body.innerHTML = '<tr><td colspan="3" class="empty-cell">请选择核素</td></tr>';
+        return;
+    }
+    const activity = Number(n.nominal_activity_mbq || 0);
+    const gamma = Number(n.dose_rate_constant_uSv_m2_per_MBq_h || 0);
+    const distances = [0.5, 1, 2, 3, 5, 8, 10];
+    document.getElementById('estimate-badge').textContent = `${n.symbol} · ${activity.toFixed(0)} MBq`;
+    body.innerHTML = distances.map(d => {
+        const rate = gamma * activity / Math.max(0.1, d * d);
+        return `
+        <tr>
+            <td>${d.toFixed(1)} m</td>
+            <td>${doseText(rate)}</td>
+            <td>${n.symbol} · ${activity.toFixed(0)} MBq</td>
+        </tr>
+        `;
+    }).join('');
+}
+
+function renderCatalog() {
+    document.getElementById('catalog-count').textContent = `${catalog.length} 项`;
+    document.getElementById('catalog-grid').innerHTML = catalog.map(n => `
+        <button type="button" class="catalog-card knowledge-card ${n.symbol === selectedSymbol ? 'active' : ''}" data-symbol="${n.symbol}">
+            <span class="catalog-title">${n.symbol}</span>
+            <span class="knowledge-name">${n.chinese_name || n.name}</span>
+            <span>${n.emission_type || n.primary_photons}</span>
+            <span>半衰期 ${halfLifeText(n.half_life_h)}</span>
+            <span>${n.clinical_use}</span>
+            <span class="knowledge-chip">${(n.radiopharmaceuticals || [])[0] || 'Radiopharmaceutical'}</span>
+        </button>
+    `).join('');
+}
+
+function row(label, value) {
+    return `<div class="model-row"><span>${label}</span><b>${value || '--'}</b></div>`;
+}
+
+function renderDetail(n) {
+    if (!n) return;
+    selectedSymbol = n.symbol;
+    document.getElementById('detail-badge').textContent = `${n.symbol} · ${halfLifeText(n.half_life_h)}`;
+    renderCatalog();
+    renderEstimateForNuclide(n);
+
+    const drugs = (n.radiopharmaceuticals || []).map(x => `<span>${x}</span>`).join('');
+    const refs = (n.references || []).map(x => `<span>${x}</span>`).join('');
+    document.getElementById('nuclide-detail').innerHTML = `
+        <div class="nuclide-hero">
+            <div>
+                <h1>${n.symbol}</h1>
+                <p>${n.chinese_name || ''} · ${n.name}</p>
+            </div>
+            <div class="profile-status">${n.emission_type || n.primary_photons}</div>
+        </div>
+        <div class="detail-grid">
+            <div class="detail-card"><span>物理半衰期</span><b>${halfLifeText(n.half_life_h)}</b></div>
+            <div class="detail-card"><span>常见给药范围</span><b>${n.typical_activity || '--'}</b></div>
+            <div class="detail-card"><span>给药方式</span><b>${n.route || '--'}</b></div>
+            <div class="detail-card"><span>Gamma 常数</span><b>${Number(n.dose_rate_constant_uSv_m2_per_MBq_h || 0).toFixed(5)}</b></div>
+        </div>
+        <div class="knowledge-section">
+            <h2>常见放射性药物</h2>
+            <div class="drug-list">${drugs || '<span>暂无</span>'}</div>
+        </div>
+        <div class="model-list">
+            ${row('肿瘤医院用途', n.oncology_use)}
+            ${row('辐射特点', n.primary_photons)}
+            ${row('体内分布/排泄', n.patient_kinetics)}
+            ${row('防护重点', n.protection_note)}
+            ${row('患者提示', n.patient_instruction)}
+            ${row('系统建模意义', n.monitoring_relevance)}
+            ${row('数据可信度', n.data_confidence)}
+            ${row('剂量常数来源', n.source_note)}
+        </div>
+        <div class="knowledge-section">
+            <h2>参考依据</h2>
+            <div class="drug-list reference-list">${refs || '<span>ICRP / procedure guideline</span>'}</div>
+        </div>
+    `;
+}
+
+document.getElementById('catalog-grid').addEventListener('click', e => {
+    const card = e.target.closest('[data-symbol]');
+    if (!card) return;
+    renderDetail(catalog.find(n => n.symbol === card.dataset.symbol));
+});
+
+loadKnowledgeBase();
+</script>
+{% endblock %}

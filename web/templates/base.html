@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>核素安防视觉监控系统 | 视觉-雷达融合智能防护</title>
+    <link rel="stylesheet" href="/static/css/main.css">
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+</head>
+<body>
+    <div class="scanline"></div>
+    <div class="grid-bg"></div>
+    <div class="radiation-symbol"></div>
+
+    <header class="top-bar">
+        <div class="logo">
+            <span class="logo-icon">RAD</span>
+            <span class="logo-text">核素安防 · 视觉-雷达融合监控系统</span>
+            <span class="logo-sub">全院级核素安防智能防护平台</span>
+        </div>
+        <nav class="nav-links">
+            <a href="/" class="nav-link {% block nav_dashboard %}{% endblock %}">实时监控</a>
+            <a href="/command-center" class="nav-link {% block nav_command %}{% endblock %}">大屏指挥</a>
+            <a href="/demo" class="nav-link {% block nav_demo %}{% endblock %}">演示控制台</a>
+            <a href="/personnel" class="nav-link {% block nav_personnel %}{% endblock %}">人员管理</a>
+            <a href="/contacts" class="nav-link {% block nav_contacts %}{% endblock %}">接触史</a>
+            <a href="/settings" class="nav-link {% block nav_settings %}{% endblock %}">核素知识库</a>
+            <a href="/health" class="nav-link {% block nav_health %}{% endblock %}">系统自检</a>
+        </nav>
+        <div class="status-bar">
+            <span class="status-dot online"></span>
+            <span class="status-text">系统运行中</span>
+            <span class="clock" id="clock">--:--:--</span>
+        </div>
+    </header>
+
+    <main class="content">
+        {% block content %}{% endblock %}
+    </main>
+
+    <script>
+        function updateClock() {
+            const now = new Date();
+            const y = now.getFullYear();
+            const mo = String(now.getMonth() + 1).padStart(2, '0');
+            const d = String(now.getDate()).padStart(2, '0');
+            const h = String(now.getHours()).padStart(2, '0');
+            const m = String(now.getMinutes()).padStart(2, '0');
+            const s = String(now.getSeconds()).padStart(2, '0');
+            document.getElementById('clock').textContent = `${y}-${mo}-${d} ${h}:${m}:${s}`;
+        }
+        setInterval(updateClock, 1000);
+        updateClock();
+    </script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

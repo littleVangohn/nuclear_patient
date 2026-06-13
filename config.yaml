@@ -1,0 +1,162 @@
+# RadiationMonitorVision - 核辐射安全视觉监控系统 全局配置
+
+system:
+  name: "RadiationMonitorVision"
+  language: "zh-CN"
+  log_level: "INFO"
+  data_dir: "data"
+
+video:
+  source_type: "usb"        # usb | rtsp | file
+  source_uri: "0"           # 设备索引 / rtsp://地址 / 文件路径
+  resolution: [1280, 720]
+  fps_limit: 30
+  process_max_width: 1280
+  backend: "dshow"          # dshow | msmf | any
+  fourcc: "MJPG"            # C922 preferred mode; driver may fall back to YUY2
+  buffer_size: 1
+  threaded_capture: true
+  max_stale_frame_s: 1.5
+  enhancement:
+    enabled: true
+    adaptive: true
+    strength: 0.65
+    target_median: 70
+    low_median: 20
+    brightness: 32
+    contrast: 1.35
+    gamma: 0.75
+    clahe_clip: 1.6
+
+camera_calibration:
+  frame_id: "camera"
+  width: 1280
+  height: 800
+  distortion_model: "plumb_bob"
+  d: [-0.005408, 0.029448, -0.000804, -0.00107, 0.0]
+  k:
+    - [956.80819, 0.0, 653.72184]
+    - [0.0, 956.46353, 358.43826]
+    - [0.0, 0.0, 1.0]
+  r:
+    - [1.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0]
+    - [0.0, 0.0, 1.0]
+  p:
+    - [964.70261, 0.0, 651.82256, 0.0]
+    - [0.0, 965.71313, 358.13032, 0.0]
+    - [0.0, 0.0, 1.0, 0.0]
+  # Mount assumption for first fusion version:
+  # camera is 0.6 m above MID360, both face the same forward direction.
+  # ROS optical camera frame: x right, y down, z forward.
+  # Livox/Point-LIO body frame assumption: x forward, y left, z up.
+  mount:
+    camera_above_lidar_m: 0.6
+
+performance:
+  analysis_fps_limit: 10
+  display_target_ttl_s: 0.35
+  target_soft_hold_s: 0.25
+  lidar_live_emit_hz: 6
+  lidar_live_hold_s: 3.0
+
+detection:
+  model: "yolov8n.pt"
+  imgsz: 512
+  confidence: 0.6
+  min_box_confidence: 0.74
+  min_height_ratio: 0.20
+  min_area_ratio: 0.018
+  min_aspect_ratio: 1.15
+  max_aspect_ratio: 4.8
+  max_detections: 6
+  allow_close_seated: false
+  ignore_zones: []          # 可填归一化矩形 [x1,y1,x2,y2] 屏蔽固定椅子/设备区域
+  device: "cuda:0"          # cuda:0 | cpu (自动回退)
+  classes: [0]              # 仅检测person类
+
+tracking:
+  max_age: 8
+  min_hits: 2
+  iou_threshold: 0.12
+  display_max_age: 0
+  high_confidence_display: 0.82
+
+recognition:
+  model: "buffalo_l"
+  match_threshold: 0.58
+  review_threshold: 0.50
+  embedding_dim: 512
+  face_size_min: 40
+  recognition_interval: 3
+  confirmation_frames: 2
+  quality_threshold: 0.62
+  det_size: 320
+  face_guided_detection: false
+  full_frame_fallback: true
+  head_geometry_guard: true
+  identity_grace_s: 1.2
+  identity_grace_iou: 0.06
+  head_max_center_y: 0.58
+  head_min_width_ratio: 0.08
+  head_max_width_ratio: 0.55
+  head_max_x_offset_ratio: 0.36
+
+reid:
+  cache_size: 100
+  match_threshold: 0.5
+  max_lost_age: 150
+  appearance_enabled: true
+  appearance_ttl_s: 3600
+  appearance_match_threshold: 0.82
+  appearance_single_match_threshold: 0.70
+  appearance_margin: 0.06
+  appearance_min_detector_confidence: 0.74
+  appearance_update_alpha: 0.25
+
+lidar:
+  mode: "camera_projected"  # mock | camera_projected
+  serial_port: "COM3"
+  baud_rate: 115200
+  mock_range: [0.5, 15.0]
+  bridge_dir: "data/lidar_bridge"
+  tracks_path: "data/lidar_bridge/camera_tracks.json"
+  measurements_path: "data/lidar_bridge/measurements.json"
+  max_measurement_age_s: 0.8
+  calibration:
+    camera_intrinsic:
+      - [956.80819, 0.0, 653.72184]
+      - [0.0, 956.46353, 358.43826]
+      - [0.0, 0.0, 1.0]
+    # camera_to_lidar_extrinsic maps ROS optical camera coordinates to
+    # LiDAR/body coordinates under the mount assumption above.
+    camera_to_lidar_extrinsic:
+      - [0.0, 0.0, 1.0, 0.0]
+      - [-1.0, 0.0, 0.0, 0.0]
+      - [0.0, -1.0, 0.0, 0.6]
+      - [0.0, 0.0, 0.0, 1.0]
+    floor_plane: null
+    time_offset_s: 0.0
+
+web:
+  host: "0.0.0.0"
+  port: 5000
+  debug: false
+  secret_key: "rmv-secret-key-change-in-production"
+
+alerts:
+  unauthorized_threshold: 5.0
+  patient_zone_radius: 3.0
+  cooldown_seconds: 30
+  unknown_alert_grace_s: 5.0
+
+evidence:
+  capture_enabled: true
+  blur_faces: true
+  blur_kernel: 61
+
+radiation:
+  default_radionuclide: "I-131"
+  default_activity_mbq: 5550
+  attenuation_factor: 1.0
+  near_contact_distance_m: 1.0
