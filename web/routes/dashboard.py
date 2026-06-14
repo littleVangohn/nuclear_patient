@@ -3,6 +3,7 @@ import sqlite3
 import sys
 import time
 import zipfile
+import json
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -505,23 +506,40 @@ def contact_detail(event_id):
 @dashboard_bp.route("/api/lidar/status")
 def lidar_status():
     lidar = current_app.config.get("LIDAR")
+    config = current_app.config.get("APP_CONFIG", {})
     mode = getattr(lidar, "mode", "unknown")
     calibration = getattr(lidar, "calibration", None)
-    sample = [
-        {"target_id": 101, "distance_m": 0.82, "angle_deg": -12.5, "confidence": 0.93},
-        {"target_id": 102, "distance_m": 2.60, "angle_deg": 8.0, "confidence": 0.91},
-        {"target_id": 103, "distance_m": 4.25, "angle_deg": 22.0, "confidence": 0.88},
-    ]
+    lidar_cfg = config.get("lidar", {})
+    max_measurement_age_s = float(lidar_cfg.get("max_measurement_age_s", 0.8))
+    measurements_path = Path(lidar_cfg.get("measurements_path", "data/lidar_bridge/measurements.json"))
+    if not measurements_path.is_absolute():
+        measurements_path = Path(current_app.root_path).parent / measurements_path
+    measurements = {}
+    measurements_age_s = None
+    if measurements_path.exists():
+        try:
+            measurements_age_s = max(0.0, time.time() - measurements_path.stat().st_mtime)
+            measurements = json.loads(measurements_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            measurements = {}
+    live_measurements = measurements_age_s is not None and measurements_age_s <= max_measurement_age_s
+    live_targets = measurements.get("targets", []) if live_measurements else []
     return jsonify({
         "mode": mode,
         "ready": mode != "unknown",
         "calibration_ready": bool(getattr(calibration, "camera_to_lidar_extrinsic", None)),
+        "measurements_age_s": measurements_age_s,
+        "measurements_live": live_measurements,
+        "max_measurement_age_s": max_measurement_age_s,
+        "world_frame": measurements.get("world_frame", "camera_init"),
+        "point_count": measurements.get("point_count", 0),
+        "targets": live_targets,
         "fusion_contract": {
             "input": "LiDARTarget(target_id, timestamp, distance_m, angle_deg, x_m, y_m, z_m, confidence)",
             "output": "FusedTarget.distance_m + fusion_confidence",
             "sync": "camera track_id 与雷达目标经外参矩阵和时间戳匹配",
         },
-        "sample_targets": sample,
+        "sample_targets": live_targets,
     })
 
 

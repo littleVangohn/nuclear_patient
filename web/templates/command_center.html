@@ -70,6 +70,7 @@
 <script>
 const socket = io();
 let latestTargets = [];
+let latestLidarStatus = {};
 
 function doseRateText(v) {
     v = Number(v || 0);
@@ -86,6 +87,7 @@ socket.on('targets_update', data => {
     document.getElementById('cmd-fps').textContent = `${Number(data.fps || 0).toFixed(1)} FPS`;
     document.getElementById('cmd-targets').textContent = latestTargets.length;
     renderLiveTargets();
+    renderRadar(latestLidarStatus);
 });
 
 function renderLiveTargets() {
@@ -94,18 +96,23 @@ function renderLiveTargets() {
         box.innerHTML = '<div class="empty-state">等待目标进入监控区域</div>';
         return;
     }
-    box.innerHTML = latestTargets.map(t => `
+    box.innerHTML = latestTargets.map(t => {
+        const hasLidar = hasLiveLidarPoint(t);
+        const point = hasLidar ? worldPoint(t) : null;
+        const coordText = point ? `W(${formatVec3(point, 2)})` : '等待雷达坐标';
+        const distanceText = hasLidar ? `${Number(t.distance_m || 0).toFixed(2)} m` : '等待雷达';
+        return `
         <div class="command-row ${t.alert_level || 'normal'}">
             <div>
-                <b>${t.name || '未知'}</b>
-                <span>#${t.track_id} · ${t.role || '--'} · ID ${Number(t.identity_confidence || 0).toFixed(2)} · DET ${Number(t.detector_confidence || 0).toFixed(2)}</span>
+                <b>${escapeHtml(t.name || '未知')}</b>
+                <span>#${t.track_id} · ${escapeHtml(t.role || '--')} · ID ${Number(t.identity_confidence || 0).toFixed(2)} · DET ${Number(t.detector_confidence || 0).toFixed(2)}</span>
             </div>
             <div>
-                <b>${Number(t.distance_m || 0).toFixed(2)} m</b>
-                <span>${doseRateText(t.dose_rate_uSv_h)} · 来源 ${t.source_name || '--'}</span>
+                <b>${distanceText}</b>
+                <span>${coordText} · ${doseRateText(t.dose_rate_uSv_h)} · 来源 ${escapeHtml(t.source_name || '--')}</span>
             </div>
         </div>
-    `).join('');
+    `}).join('');
 }
 
 async function refreshCommandData() {
@@ -123,6 +130,7 @@ async function refreshCommandData() {
     const contacts = (await contactsResp.json()).contacts || [];
     const summary = (await summaryResp.json()).summary || {};
     const lidar = await lidarResp.json();
+    latestLidarStatus = lidar;
 
     document.getElementById('cmd-engine').textContent = `${status.face_gpu ? 'CUDA' : 'CPU'} · ${status.lidar_mode || 'LiDAR'}`;
     document.getElementById('cmd-patients').textContent = patients.filter(p => p.risk_level !== 'normal').length;
@@ -181,18 +189,130 @@ function renderContacts(contacts) {
     `).join('');
 }
 
-function renderRadar(lidar) {
+function isPatient(t) {
+    return t.role === '隔离患者' || t.role === '出院限制期患者';
+}
+
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[c]));
+}
+
+function formatVec3(values, digits = 1) {
+    if (!Array.isArray(values) || values.length < 3) return '--';
+    return values.slice(0, 3).map(v => Number(v || 0).toFixed(digits)).join(', ');
+}
+
+function worldPoint(t) {
+    const raw = Array.isArray(t.position_world_m) && t.position_world_m.length >= 3
+        ? t.position_world_m
+        : (Array.isArray(t.center_world_m) && t.center_world_m.length >= 3 ? t.center_world_m : null);
+    if (!raw) return null;
+    const point = raw.slice(0, 3).map(v => Number(v));
+    return point.every(v => Number.isFinite(v)) ? point : null;
+}
+
+function hasLiveLidarPoint(t) {
+    const confidence = Number(t.fusion_confidence ?? t.confidence ?? 0);
+    const pointCount = Number(t.lidar_point_count ?? t.point_count ?? 0);
+    return confidence > 0 && pointCount > 0 && worldPoint(t) !== null;
+}
+
+function radarScale(points) {
+    const maxAbs = points.reduce((m, p) => Math.max(m, Math.abs(p[0]), Math.abs(p[1])), 6);
+    return Math.max(6, Math.ceil(maxAbs + 1));
+}
+
+function radarTargetKey(t, index, prefix) {
+    const id = t.track_id ?? t.target_id ?? t.source_track_id;
+    return id !== undefined && id !== null ? `track:${id}` : `${prefix}:${index}`;
+}
+
+function mergeRadarTargets(lidar = {}) {
+    const merged = new Map();
+    const put = (target, prefix, index) => {
+        const key = radarTargetKey(target, index, prefix);
+        const previous = merged.get(key) || {};
+        const combined = {...previous, ...target, radar_source: prefix};
+        if ((!combined.name || combined.name === '未知') && previous.name) combined.name = previous.name;
+        if (!combined.role && previous.role) combined.role = previous.role;
+        merged.set(key, combined);
+    };
+    (lidar.targets || []).forEach((target, index) => put(target, 'lidar', index));
+    latestTargets.forEach((target, index) => put(target, 'vision', index));
+    return [...merged.values()]
+        .filter(target => hasLiveLidarPoint(target))
+        .map(target => ({target, point: worldPoint(target)}))
+        .filter(item => item.point);
+}
+
+function targetLabel(t) {
+    const name = String(t.name || t.identity_name || '').trim();
+    if (name && name !== '未知') return name;
+    const id = t.track_id ?? t.target_id ?? '--';
+    return `#${id}`;
+}
+
+function targetRole(t) {
+    return String(t.role || t.identity_role || (t.radar_source === 'lidar' ? '雷达目标' : '未知角色')).trim();
+}
+
+function radarClass(t) {
+    const role = targetRole(t);
+    if (isPatient({role})) return 'patient';
+    if (role.includes('访客') || role.includes('来访')) return 'visitor';
+    if (role === '未授权人员' || role.includes('未知')) return 'unknown';
+    if (role.includes('医护') || role.includes('行政')) return 'staff';
+    return 'other';
+}
+
+function renderRadar(lidar = {}) {
     const box = document.getElementById('radar-mini');
+    const targets = mergeRadarTargets(lidar);
+    const scale = radarScale(targets.map(item => item.point));
+    const axisLabels = [-scale, 0, scale];
+    const age = Number(lidar.measurements_age_s);
+    const ageText = Number.isFinite(age) ? `雷达 ${age.toFixed(1)}s` : '等待雷达数据';
+    const frameText = lidar.world_frame || 'camera_init';
+    const calibrationText = lidar.calibration_ready === true ? '外参已配置' : (lidar.calibration_ready === false ? '外参未就绪' : '等待雷达状态');
+    const liveText = lidar.measurements_live === false ? '雷达坐标过期' : ageText;
     box.innerHTML = `
         <div class="radar-status">
-            <b>LiDAR ${lidar.mode}</b>
-            <span>${lidar.calibration_ready ? '外参已配置' : '等待外参标定'}</span>
+            <b>Point-LIO 全局坐标</b>
+            <span>${frameText} · ${calibrationText} · ${liveText} · ${targets.length}人 · ±${scale}m</span>
         </div>
-        ${(lidar.sample_targets || []).map(t => `
-            <div class="radar-dot" style="left:${50 + t.angle_deg * 1.3}%; top:${Math.min(88, 18 + t.distance_m * 13)}%">
-                <span>${t.distance_m.toFixed(1)}m</span>
-            </div>
-        `).join('')}
+        <div class="radar-legend">
+            <span><i class="patient"></i>患者</span>
+            <span><i class="visitor"></i>访客/未知</span>
+            <span><i class="staff"></i>医护/其他</span>
+        </div>
+        <div class="radar-origin"></div>
+        <div class="radar-axis x"></div>
+        <div class="radar-axis y"></div>
+        <div class="radar-scale x-min">${axisLabels[0]}m</div>
+        <div class="radar-scale x-zero">0</div>
+        <div class="radar-scale x-max">${axisLabels[2]}m</div>
+        <div class="radar-scale y-min">${axisLabels[0]}m</div>
+        <div class="radar-scale y-max">${axisLabels[2]}m</div>
+        ${targets.length ? targets.map(({target, point}) => {
+            const left = Math.max(4, Math.min(96, 50 + (point[0] / scale) * 46));
+            const top = Math.max(8, Math.min(92, 50 - (point[1] / scale) * 42));
+            const label = targetLabel(target);
+            const role = targetRole(target);
+            const cls = radarClass(target);
+            const labelSide = `${left > 72 ? 'left-label' : ''} ${top < 20 ? 'bottom-label' : ''}`;
+            const distance = Number(target.distance_m || 0).toFixed(1);
+            return `
+                <div class="radar-dot ${cls} ${labelSide}" style="left:${left}%; top:${top}%">
+                    <span><b>${escapeHtml(label)}</b><small>${escapeHtml(role)} · W(${formatVec3(point, 1)}) · ${distance}m</small></span>
+                </div>
+            `;
+        }).join('') : '<div class="radar-empty">等待雷达全局坐标</div>'}
     `;
 }
 

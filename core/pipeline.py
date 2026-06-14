@@ -589,11 +589,21 @@ class VisionPipeline:
         return inter / max(1e-8, area_a + area_b - inter)
 
     def _update_contact_metrics(self, targets: list[FusedTarget], timestamp: float):
-        patient_sources = [target for target in targets if target.identity.role in PATIENT_ROLES]
+        patient_sources = [
+            target
+            for target in targets
+            if target.identity.role in PATIENT_ROLES and self._has_lidar_position(target)
+        ]
         for target in targets:
             last_ts = self._last_seen_ts.get(target.track_id, timestamp)
             duration_s = max(0.0, min(2.0, timestamp - last_ts))
             self._last_seen_ts[target.track_id] = timestamp
+            target.contact_duration_s = 0.0
+
+            if not self._has_lidar_position(target):
+                self._mark_waiting_for_lidar(target)
+                continue
+
             target.contact_duration_s = duration_s
 
             if target.identity.role in PATIENT_ROLES:
@@ -605,6 +615,23 @@ class VisionPipeline:
             target.incremental_dose_uSv = dose
             self._cumulative_dose[target.track_id] = self._cumulative_dose.get(target.track_id, 0.0) + dose
             target.cumulative_dose_uSv = self._cumulative_dose[target.track_id]
+
+    @staticmethod
+    def _has_lidar_position(target: FusedTarget) -> bool:
+        return (
+            target.fusion_confidence > 0.0
+            and target.lidar_point_count > 0
+            and target.position_world_m is not None
+        )
+
+    def _mark_waiting_for_lidar(self, target: FusedTarget):
+        target.dose_rate_uSv_h = 0.0
+        target.radionuclide = ""
+        target.activity_mbq = 0.0
+        target.dose_method = "waiting_lidar"
+        target.dose_confidence = "none"
+        target.source_track_id = None
+        target.source_name = ""
 
     def _apply_patient_source_dose(self, target: FusedTarget):
         profile = self._get_identity_profile(target.identity)
@@ -635,6 +662,8 @@ class VisionPipeline:
         contributions = []
         for source in patient_sources:
             separation = self._estimate_target_separation_m(target, source)
+            if separation is None:
+                continue
             profile = self._get_identity_profile(source.identity)
             dose_rate, meta = profile_dose_rate_uSv_h(
                 profile=profile,
@@ -644,6 +673,16 @@ class VisionPipeline:
                 fallback_attenuation_factor=self.attenuation_factor,
             )
             contributions.append((dose_rate, source, meta, separation))
+
+        if not contributions:
+            target.dose_rate_uSv_h = 0.0
+            target.radionuclide = ""
+            target.activity_mbq = 0.0
+            target.dose_method = "waiting_lidar"
+            target.dose_confidence = "none"
+            target.source_track_id = None
+            target.source_name = ""
+            return
 
         total_rate = sum(item[0] for item in contributions)
         primary = max(contributions, key=lambda item: item[0])
@@ -655,26 +694,18 @@ class VisionPipeline:
         target.source_track_id = primary[1].track_id
         target.source_name = primary[1].identity.name
 
-    def _estimate_target_separation_m(self, a: FusedTarget, b: FusedTarget) -> float:
+    def _estimate_target_separation_m(self, a: FusedTarget, b: FusedTarget) -> float | None:
         if a.position_world_m is not None and b.position_world_m is not None:
             ax, ay, _ = a.position_world_m
             bx, by, _ = b.position_world_m
             return max(0.3, float(np.hypot(ax - bx, ay - by)))
-        ax, ay = self._target_ground_point(a)
-        bx, by = self._target_ground_point(b)
-        return max(0.5, float(np.hypot(ax - bx, ay - by)))
-
-    def _target_ground_point(self, target: FusedTarget) -> tuple[float, float]:
-        distance = max(0.3, target.distance_m)
-        cx = float(target.position_2d[0])
-        # Approximate horizontal meter offset from the camera axis. This is a
-        # placeholder until calibrated LiDAR/camera extrinsics are available.
-        x_m = (cx - 480.0) / 480.0 * distance * 0.65
-        return x_m, distance
+        return None
 
     def _check_alerts(self, targets: list[FusedTarget], timestamp: float) -> list[dict]:
         alerts = []
         for target in targets:
+            if not self._has_lidar_position(target):
+                continue
             role = target.identity.role
             if role == "隔离患者":
                 target.alert_level = "critical"
@@ -782,6 +813,8 @@ class VisionPipeline:
     def _log_contact_events(self, targets: list[FusedTarget], timestamp: float):
         for target in targets:
             if target.identity.role == UNKNOWN_ROLE:
+                continue
+            if not self._has_lidar_position(target):
                 continue
             last_log = self._last_contact_log_ts.get(target.track_id, 0.0)
             if timestamp - last_log < 1.0:

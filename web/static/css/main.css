@@ -490,35 +490,143 @@ body {
     border-radius: 4px;
     overflow: hidden;
     background:
-        radial-gradient(circle at 50% 100%, rgba(0,245,255,0.14), transparent 46%),
-        repeating-radial-gradient(circle at 50% 100%, rgba(0,245,255,0.12) 0 1px, transparent 1px 42px);
+        linear-gradient(rgba(0,245,255,0.045) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,245,255,0.045) 1px, transparent 1px),
+        radial-gradient(circle at 50% 50%, rgba(0,245,255,0.10), transparent 48%);
+    background-size: 42px 42px, 42px 42px, 100% 100%;
 }
 .radar-status {
     position: absolute;
     left: 10px;
     top: 10px;
+    right: 150px;
     display: flex;
     flex-direction: column;
     gap: 3px;
     font-size: 10px;
+    z-index: 2;
 }
 .radar-status b { color: var(--neon-cyan); }
 .radar-status span { color: var(--text-dim); }
+.radar-legend {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    display: grid;
+    gap: 4px;
+    z-index: 2;
+    padding: 6px 7px;
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 4px;
+    background: rgba(6,10,18,0.68);
+    font-size: 9px;
+    color: var(--text-dim);
+}
+.radar-legend span {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+.radar-legend i {
+    display: block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-dim);
+}
+.radar-legend i.patient { background: var(--neon-red); box-shadow: 0 0 8px rgba(255,7,58,0.8); }
+.radar-legend i.visitor { background: var(--neon-yellow); box-shadow: 0 0 8px rgba(255,230,0,0.75); }
+.radar-legend i.staff { background: var(--neon-green); box-shadow: 0 0 8px rgba(57,255,20,0.65); }
+.radar-origin {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 8px;
+    height: 8px;
+    transform: translate(-50%, -50%);
+    border: 1px solid var(--neon-cyan);
+    border-radius: 50%;
+    box-shadow: 0 0 10px rgba(0,245,255,0.7);
+}
+.radar-axis {
+    position: absolute;
+    background: rgba(0,245,255,0.25);
+}
+.radar-axis.x { left: 4%; right: 4%; top: 50%; height: 1px; }
+.radar-axis.y { top: 8%; bottom: 8%; left: 50%; width: 1px; }
+.radar-scale {
+    position: absolute;
+    color: var(--text-dim);
+    font-size: 9px;
+    font-family: var(--font-mono);
+}
+.radar-scale.x-min { left: 6px; top: calc(50% + 5px); }
+.radar-scale.x-zero { left: calc(50% + 5px); top: calc(50% + 5px); }
+.radar-scale.x-max { right: 6px; top: calc(50% + 5px); }
+.radar-scale.y-min { left: calc(50% + 6px); bottom: 7px; }
+.radar-scale.y-max { left: calc(50% + 6px); top: 32px; }
 .radar-dot {
     position: absolute;
-    width: 10px;
-    height: 10px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
+    transform: translate(-50%, -50%);
     background: var(--neon-yellow);
     box-shadow: 0 0 12px rgba(255,230,0,0.8);
+    z-index: 3;
 }
+.radar-dot.patient { background: var(--neon-red); box-shadow: 0 0 16px rgba(255,7,58,0.9); }
+.radar-dot.unknown { background: var(--neon-yellow); box-shadow: 0 0 14px rgba(255,230,0,0.85); }
+.radar-dot.visitor { background: var(--neon-yellow); box-shadow: 0 0 14px rgba(255,230,0,0.85); }
+.radar-dot.staff { background: var(--neon-green); box-shadow: 0 0 14px rgba(57,255,20,0.75); }
+.radar-dot.other { background: var(--neon-cyan); box-shadow: 0 0 14px rgba(0,245,255,0.75); }
+.radar-dot.ghost { background: var(--text-dim); box-shadow: 0 0 10px rgba(255,255,255,0.45); opacity: 0.65; }
 .radar-dot span {
     position: absolute;
-    left: 12px;
-    top: -4px;
+    left: 15px;
+    top: -9px;
     color: var(--text-primary);
+    max-width: 210px;
+    padding: 3px 5px;
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 3px;
+    background: rgba(6,10,18,0.72);
     font-size: 9px;
     white-space: nowrap;
+    line-height: 1.25;
+    text-shadow: 0 0 6px rgba(0,0,0,0.9);
+}
+.radar-dot.left-label span {
+    left: auto;
+    right: 15px;
+    text-align: right;
+}
+.radar-dot.bottom-label span {
+    top: 13px;
+}
+.radar-dot span b {
+    display: block;
+    color: var(--text-primary);
+    font-weight: 700;
+}
+.radar-dot span small {
+    display: block;
+    color: var(--text-dim);
+    font-size: 8px;
+}
+.radar-dot.patient span b { color: var(--neon-red); }
+.radar-dot.visitor span b,
+.radar-dot.unknown span b { color: var(--neon-yellow); }
+.radar-dot.staff span b { color: var(--neon-green); }
+.radar-dot.other span b { color: var(--neon-cyan); }
+.radar-empty {
+    position: absolute;
+    left: 50%;
+    top: 56%;
+    transform: translate(-50%, -50%);
+    color: var(--text-dim);
+    font-size: 11px;
 }
 
 .modal-backdrop {

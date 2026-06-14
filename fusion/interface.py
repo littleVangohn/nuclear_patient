@@ -66,6 +66,9 @@ class LiDARFusionInterface:
                 else:
                     target.distance_m = 0.0
                     target.fusion_confidence = 0.0
+                    target.lidar_point_count = 0
+                    target.position_world_m = None
+                    target.position_lidar_m = None
             return targets
 
         for target in targets:
